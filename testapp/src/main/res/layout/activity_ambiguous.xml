@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/ambiguous_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#151624">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:text="歧义测试页&#10;两个相同 ID 的可点击按钮"
+        android:textColor="#F6F6FA"
+        android:textSize="18sp" />
+
+</FrameLayout>

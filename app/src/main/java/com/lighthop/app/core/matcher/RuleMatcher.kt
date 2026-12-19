@@ -1,0 +1,147 @@
+package com.lighthop.app.core.matcher
+
+import com.lighthop.app.core.model.NodeSnapshot
+import com.lighthop.app.core.model.RectI
+import com.lighthop.app.core.model.Region
+
+/** Fixed rejection reasons. UI and diagnostics only ever show these enum names. */
+enum class RejectReason {
+    PACKAGE_NOT_ALLOWED,
+    NOT_SPLASH_PAGE,
+    EXPIRED,
+    INCOMPLETE_SCAN,
+    INVALID_BOUNDS,
+    NO_MATCH,
+    NOT_CLICKABLE,
+    OUT_OF_REGION,
+    AMBIGUOUS,
+    CONFLICT,
+    STALE_WINDOW,
+    BUDGET_EXHAUSTED,
+    SCAN_FAILED,
+    POLICY_CHANGED,
+    SERVICE_PAUSED,
+    SERVICE_DISCONNECTED
+}
+
+data class MatchInput(
+    val packageName: String,
+    val activity: String,
+    val elapsedMs: Long,
+    val nodes: List<NodeSnapshot>,
+    val scanComplete: Boolean,
+    val windowBounds: RectI
+)
+
+/** Only a lead for re-verification inside the current session; never a click coordinate. */
+data class NodeLocator(
+    val viewId: String,
+    val bounds: RectI,
+    val className: String
+)
+
+sealed interface Decision {
+    data class Candidate(val locator: NodeLocator, val ruleId: String) : Decision
+    data class Skip(val reason: RejectReason) : Decision
+}
+
+fun interface RuleMatcher {
+    fun decide(input: MatchInput, rules: List<CompiledRule>): Decision
+}
+
+/**
+ * Pure Kotlin matcher. It never touches Android objects, disk, clock or logs.
+ *
+ * Order of checks:
+ * 1. package / splash activity / enabled rules
+ * 2. per-rule timeout (reaching the limit stops the rule)
+ * 3. scan completeness (a truncated scan can never prove uniqueness)
+ * 4. whole-window exact-feature matching (ID + type), deduplicating only the same instance
+ * 5. ambiguity or conflicting rules are rejected before any region guess
+ * 6. clickable + valid in-window bounds + allowed region
+ */
+object DefaultRuleMatcher : RuleMatcher {
+
+    override fun decide(input: MatchInput, rules: List<CompiledRule>): Decision {
+        val packageRules = rules.filter { it.packageName == input.packageName }
+        if (packageRules.isEmpty()) return Decision.Skip(RejectReason.PACKAGE_NOT_ALLOWED)
+
+        val activity = resolveActivityName(input.packageName, input.activity)
+        val pageRules = packageRules.filter { resolveActivityName(it.packageName, it.activity) == activity }
+        val enabledPageRules = pageRules.filter { it.enabled }
+        if (enabledPageRules.isEmpty()) return Decision.Skip(RejectReason.NOT_SPLASH_PAGE)
+
+        val activeRules = enabledPageRules.filter { input.elapsedMs < it.timeoutMs }
+        if (activeRules.isEmpty()) return Decision.Skip(RejectReason.EXPIRED)
+
+        if (!input.scanComplete) return Decision.Skip(RejectReason.INCOMPLETE_SCAN)
+        if (!input.windowBounds.isValid) return Decision.Skip(RejectReason.INVALID_BOUNDS)
+
+        // Each visited node produces a fresh snapshot. Identical fields or overlapping
+        // rectangles do not prove identity. Only repeated references can be merged.
+        val exactMatches = mutableListOf<Pair<CompiledRule, NodeSnapshot>>()
+        for (rule in activeRules) {
+            var match: NodeSnapshot? = null
+            for (node in input.nodes) {
+                if (node.viewId != rule.viewId || node.className != rule.type.className) continue
+                if (match != null && match !== node) return Decision.Skip(RejectReason.AMBIGUOUS)
+                match = node
+            }
+            if (match != null) exactMatches += rule to match
+        }
+
+        // Different rules that point at different exact-feature nodes conflict as targets.
+        if (exactMatches.any { it.second !== exactMatches.first().second }) return Decision.Skip(RejectReason.CONFLICT)
+
+        var sawNotClickable = false
+        var sawInvalidBounds = false
+        var sawOutOfRegion = false
+        val validTargets = mutableListOf<Pair<CompiledRule, NodeSnapshot>>()
+
+        for ((rule, node) in exactMatches) {
+            if (!node.clickable) {
+                sawNotClickable = true
+                continue
+            }
+            if (!node.bounds.isValid || !input.windowBounds.contains(node.bounds)) {
+                sawInvalidBounds = true
+                continue
+            }
+            val center = node.normalizedCenter(input.windowBounds)
+            if (center == null) {
+                sawInvalidBounds = true
+                continue
+            }
+            if (!rule.allows(center.first, center.second)) {
+                sawOutOfRegion = true
+                continue
+            }
+            validTargets += rule to node
+        }
+
+        if (validTargets.isEmpty()) {
+            val reason = when {
+                sawNotClickable -> RejectReason.NOT_CLICKABLE
+                sawInvalidBounds -> RejectReason.INVALID_BOUNDS
+                sawOutOfRegion -> RejectReason.OUT_OF_REGION
+                else -> RejectReason.NO_MATCH
+            }
+            return Decision.Skip(reason)
+        }
+
+        // Several rules hitting the exact same node collapse into one candidate (one chance).
+        val chosen = validTargets.minWith(compareBy({ it.first.source.priority }, { it.first.id }))
+        val node = chosen.second
+        return Decision.Candidate(
+            locator = NodeLocator(
+                viewId = requireNotNull(node.viewId),
+                bounds = node.bounds,
+                className = requireNotNull(node.className)
+            ),
+            ruleId = chosen.first.id
+        )
+    }
+
+    private fun CompiledRule.allows(normalizedX: Double, normalizedY: Double): Boolean =
+        if (Region.ANY in regions) true else regions.any { it != Region.ANY && it.contains(normalizedX, normalizedY) }
+}

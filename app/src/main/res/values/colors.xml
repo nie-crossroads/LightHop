@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="lh_background">#101116</color>
+    <color name="lh_surface">#1C1E26</color>
+    <color name="lh_primary">#FF814E</color>
+    <color name="lh_primary_track">#FF733A</color>
+    <color name="lh_on_primary">#281208</color>
+    <color name="lh_accent_text">#FF9D72</color>
+    <color name="lh_rule">#30333E</color>
+    <color name="lh_tint">#402920</color>
+    <color name="lh_text">#F6F6FA</color>
+    <color name="lh_muted">#AFB3C1</color>
+    <color name="lh_success">#4DE3AD</color>
+    <color name="ic_launcher_background">#FF632E</color>
+</resources>
