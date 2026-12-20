@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">轻跃测试页</string>
+    <string name="fixture_item">测试项 %1$d</string>
+    <string name="fixture_ready">已就绪</string>
+    <string name="fixture_moved">已移动</string>
+    <string name="fixture_content">正文</string>
+    <string name="fixture_tick">更新 %1$d</string>
 </resources>

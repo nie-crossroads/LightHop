@@ -7,6 +7,8 @@ import com.lighthop.app.core.matcher.MatchInput
 import com.lighthop.app.core.matcher.RejectReason
 import com.lighthop.app.core.matcher.RuleMatcher
 import com.lighthop.app.core.matcher.resolveActivityName
+import com.lighthop.app.core.model.NodeSnapshot
+import com.lighthop.app.core.model.RectI
 import com.lighthop.app.core.scan.NodeScanner
 import com.lighthop.app.core.scan.ScanOutcome
 import kotlinx.coroutines.CoroutineScope
@@ -14,39 +16,38 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Immutable recognition policy snapshot published to the engine. */
+/**
+ * Immutable recognition policy snapshot published to the engine.
+ *
+ * [confirmedContentActivities] maps a package name to the fully-qualified activity that is
+ * accepted as positive post-click evidence ("known content page"). Packages without an entry
+ * can never be reported as a confirmed skip.
+ */
 data class RecognitionPolicy(
     val version: Long,
     val allowedPackages: Set<String>,
-    val rules: List<CompiledRule>
+    val rules: List<CompiledRule>,
+    val confirmedContentActivities: Map<String, String> = emptyMap()
 )
 
 data class RecognitionConfig(
     val maxScansPerSession: Int = 8,
     val contentDebounceMs: Long = 100,
-    val cooldownMs: Long = 3000
+    val cooldownMs: Long = 3000,
+    val confirmationWindowMs: Long = 1000
 )
 
 fun interface MonotonicClock {
     fun nowMs(): Long
 }
 
-/** Outcomes only describe a recognition decision. P1 has no click executor at all. */
+/** Outcomes only describe recognition/execution state. A submitted click is never proof of a skip. */
 sealed interface SessionOutcome {
     val sessionId: Long
     val policyVersion: Long
     val packageName: String
     val activity: String
     val scans: Int
-
-    data class CandidateFound(
-        override val sessionId: Long,
-        override val policyVersion: Long,
-        override val packageName: String,
-        override val activity: String,
-        override val scans: Int,
-        val ruleId: String
-    ) : SessionOutcome
 
     data class Rejected(
         override val sessionId: Long,
@@ -65,6 +66,37 @@ sealed interface SessionOutcome {
         override val scans: Int,
         val reason: RejectReason
     ) : SessionOutcome
+
+    /** The single click request was accepted by the system; post-click observation started. */
+    data class ActionSubmitted(
+        override val sessionId: Long,
+        override val policyVersion: Long,
+        override val packageName: String,
+        override val activity: String,
+        override val scans: Int,
+        val ruleId: String
+    ) : SessionOutcome
+
+    /** Positive post-click evidence (known same-package content page in a new window) arrived. */
+    data class Confirmed(
+        override val sessionId: Long,
+        override val policyVersion: Long,
+        override val packageName: String,
+        override val activity: String,
+        override val scans: Int,
+        val ruleId: String
+    ) : SessionOutcome
+
+    /** A click was attempted (or raised for confirmation) but the skip could not be confirmed. */
+    data class Unconfirmed(
+        override val sessionId: Long,
+        override val policyVersion: Long,
+        override val packageName: String,
+        override val activity: String,
+        override val scans: Int,
+        val ruleId: String?,
+        val reason: RejectReason
+    ) : SessionOutcome
 }
 
 /** Per-scan diagnostics: counts and a reason enum only. */
@@ -78,8 +110,18 @@ data class ScanReport(
     val elapsedMs: Long
 )
 
+/** One post-recognition re-verification round: counts and a reason enum only. */
+data class VerificationReport(
+    val sessionId: Long,
+    val scans: Int,
+    val candidate: Boolean,
+    val reason: RejectReason?,
+    val nodeCount: Int,
+    val elapsedMs: Long
+)
+
 /**
- * Pure recognition session state machine (no Android framework types).
+ * Pure recognition + guarded execution state machine (no Android framework types).
  *
  * Threading: all public methods and coroutine continuations must run on one thread
  * (the Android service uses Dispatchers.Main.immediate).
@@ -88,11 +130,15 @@ data class ScanReport(
  * - a session only starts from a window-state event on an allowed package's splash activity
  * - first scan immediately, later content events are coalesced by 100ms, one pending scan only
  * - events never extend the deadline; each rule's timeout is checked by the matcher
- * - at most 8 scans per session, then BUDGET_EXHAUSTED
+ * - at most 8 scans per session (re-verification reads count toward the budget), then BUDGET_EXHAUSTED
  * - duplicate window-state events never reopen the same launch
- * - pause / revoke / policy change / service disconnect cancels the active session and never replays
+ * - pause / revoke / policy change / service disconnect cancels the active session or observation
  * - minimum 3s cooldown per package between sessions
- * - P1 never clicks: a unique candidate simply ends the session with CandidateFound
+ * - a unique candidate triggers a fresh verification read; only then is the single attempt
+ *   claimed and the click port invoked at most once. Refused / failed / unactionable ends the
+ *   session without retry; accepted enters a bounded observation window for a known content page
+ * - observation never scans or clicks again; pause / policy change / disconnect / leaving the
+ *   target cancel it as unconfirmed
  */
 class RecognitionEngine(
     private val scope: CoroutineScope,
@@ -100,12 +146,12 @@ class RecognitionEngine(
     private val scanner: NodeScanner,
     private val config: RecognitionConfig = RecognitionConfig(),
     private val matcher: RuleMatcher = DefaultRuleMatcher,
+    private val clicker: NodeClicker = NodeClicker { ClickResult.NotActionable(RejectReason.ACTION_UNAVAILABLE) },
     private val onSessionStarted: (sessionId: Long, policyVersion: Long) -> Unit = { _, _ -> },
     private val onScan: (ScanReport) -> Unit = {},
+    private val onVerification: (VerificationReport) -> Unit = {},
     private val onOutcome: (SessionOutcome) -> Unit = {}
 ) {
-    private data class LaunchKey(val packageName: String, val activity: String, val windowId: Long)
-
     private class Session(
         val id: Long,
         val policyVersion: Long,
@@ -120,13 +166,32 @@ class RecognitionEngine(
         var pendingScan: Job? = null
         var deadlineJob: Job? = null
         var finished: Boolean = false
+        var attempted: Boolean = false
+    }
+
+    private class Confirmation(
+        val sessionId: Long,
+        val policyVersion: Long,
+        val packageName: String,
+        val activity: String,
+        val splashWindowId: Long,
+        val ruleId: String,
+        val confirmedContentActivity: String,
+        val scans: Int,
+        val startedAtMs: Long
+    ) {
+        var timeoutJob: Job? = null
+        var finished: Boolean = false
     }
 
     private var policy: RecognitionPolicy? = null
     private var running: Boolean = false
     private var nextSessionId: Long = 1L
     private var session: Session? = null
-    private var staleLaunch: LaunchKey? = null
+    private var confirmation: Confirmation? = null
+    // P2 permits only fresh fixture windows. Reject reused or out-of-order IDs
+    // conservatively; keep one number per authorized package, never page history.
+    private val latestSplashWindow = mutableMapOf<String, Long>()
     private val cooldownUntil = mutableMapOf<String, Long>()
 
     var policyVersion: Long? = null
@@ -135,22 +200,32 @@ class RecognitionEngine(
     var activeSessionId: Long? = null
         private set
 
+    /** Debug/test visibility only: session id currently awaiting post-click evidence. */
+    val awaitingConfirmationSessionId: Long?
+        get() = confirmation?.sessionId
+
     fun updatePolicy(newPolicy: RecognitionPolicy?) {
+        confirmation?.let { finishConfirmation(it, confirmed = false, reason = RejectReason.POLICY_CHANGED) }
         session?.let { finishCancelled(it, RejectReason.POLICY_CHANGED) }
         policy = newPolicy?.copy(
             allowedPackages = newPolicy.allowedPackages.toSet(),
-            rules = newPolicy.rules.map { it.copy(regions = it.regions.toSet()) }
+            rules = newPolicy.rules.map { it.copy(regions = it.regions.toSet()) },
+            confirmedContentActivities = newPolicy.confirmedContentActivities.toMap()
         )
         policyVersion = newPolicy?.version
     }
 
     fun setRunning(enabled: Boolean) {
         running = enabled
-        if (!enabled) session?.let { finishCancelled(it, RejectReason.SERVICE_PAUSED) }
+        if (!enabled) {
+            confirmation?.let { finishConfirmation(it, confirmed = false, reason = RejectReason.SERVICE_PAUSED) }
+            session?.let { finishCancelled(it, RejectReason.SERVICE_PAUSED) }
+        }
     }
 
     fun onServiceDisconnected() {
         running = false
+        confirmation?.let { finishConfirmation(it, confirmed = false, reason = RejectReason.SERVICE_DISCONNECTED) }
         session?.let { finishCancelled(it, RejectReason.SERVICE_DISCONNECTED) }
     }
 
@@ -159,21 +234,32 @@ class RecognitionEngine(
         session?.let { cancelJobsOnly(it) }
         session = null
         activeSessionId = null
-        staleLaunch = null
+        confirmation?.let {
+            it.finished = true
+            it.timeoutJob?.cancel()
+        }
+        confirmation = null
+        latestSplashWindow.clear()
         cooldownUntil.clear()
     }
 
     fun onWindowIdentityLost() {
+        confirmation?.let { finishConfirmation(it, false, RejectReason.STALE_WINDOW) }
         session?.let { finishCancelled(it, RejectReason.STALE_WINDOW) }
     }
 
-    fun onWindowState(packageName: String, rawActivity: String, windowId: Long) {
-        if (windowId < 0 || rawActivity.isBlank()) {
+    fun onWindowState(packageName: String, rawActivity: String, windowId: Long, eventAgeMs: Long = 0) {
+        if (windowId < 0 || rawActivity.isBlank() || eventAgeMs < 0) {
             onWindowIdentityLost()
             return
         }
         val resolvedActivity = resolveActivityName(packageName, rawActivity)
-        val key = LaunchKey(packageName, resolvedActivity, windowId)
+
+        // Observation of the post-click window transition happens before any new recognition work.
+        confirmation?.let { pending ->
+            handleConfirmationWindow(pending, packageName, resolvedActivity, windowId, eventAgeMs)
+        }
+
         val active = session
         if (active != null) {
             if (active.packageName == packageName && active.activity == resolvedActivity && active.windowId == windowId) {
@@ -186,35 +272,30 @@ class RecognitionEngine(
         val currentPolicy = policy ?: return
         if (!running) return
 
-        if (packageName !in currentPolicy.allowedPackages) {
-            staleLaunch = null // any other package is credible evidence of leaving
-            return
-        }
+        if (packageName !in currentPolicy.allowedPackages) return
 
         val pageRules = currentPolicy.rules.filter {
             it.enabled && it.packageName == packageName &&
                 resolveActivityName(it.packageName, it.activity) == resolvedActivity
         }
-        if (pageRules.isEmpty()) {
-            // Non-splash page or app without splash rule: leave evidence, never scan.
-            if (staleLaunch?.packageName == packageName) staleLaunch = null
-            return
-        }
-
-        if (staleLaunch == key) return
+        if (pageRules.isEmpty()) return
+        if (windowId <= (latestSplashWindow[packageName] ?: -1L)) return
+        // A launch seen during cooldown cannot become eligible via a later duplicate.
+        latestSplashWindow[packageName] = windowId
 
         val now = clock.nowMs()
         val cooldown = cooldownUntil[packageName]
-        if (cooldown != null && now < cooldown) return
+        if (cooldown != null && now - eventAgeMs < cooldown) return
 
         val maxTimeoutMs = pageRules.maxOf { it.timeoutMs }
+        if (eventAgeMs >= maxTimeoutMs) return
         val created = Session(
             id = nextSessionId++,
             policyVersion = currentPolicy.version,
             packageName = packageName,
             activity = resolvedActivity,
             windowId = windowId,
-            startedAtMs = now,
+            startedAtMs = now - eventAgeMs,
             maxTimeoutMs = maxTimeoutMs,
             rules = pageRules
         )
@@ -222,20 +303,21 @@ class RecognitionEngine(
         activeSessionId = created.id
         onSessionStarted(created.id, created.policyVersion)
         created.deadlineJob = scope.launch {
-            delay(maxTimeoutMs.toLong())
+            delay(maxTimeoutMs - eventAgeMs)
             onDeadline(created.id)
         }
         runScan(created)
     }
 
     fun onContentChanged(packageName: String, windowId: Long) {
+        // During post-click observation content updates are ignored entirely: no scan, no click.
+        if (confirmation != null) return
         val active = session ?: return
         if (active.packageName != packageName || active.windowId != windowId) {
             finishCancelled(active, RejectReason.STALE_WINDOW)
-            staleLaunch = null // the window the session was bound to is gone
             return
         }
-        if (!running) return
+        if (!running || active.attempted) return
         // Coalesce content changes: keep only the newest pending scan, never touch the deadline.
         active.pendingScan?.cancel()
         active.pendingScan = scope.launch {
@@ -245,7 +327,7 @@ class RecognitionEngine(
     }
 
     private fun runScan(active: Session) {
-        if (session !== active || active.finished) return
+        if (session !== active || active.finished || active.attempted) return
         if (clock.nowMs() - active.startedAtMs >= active.maxTimeoutMs) {
             finishRejected(active, RejectReason.EXPIRED)
             return
@@ -255,11 +337,7 @@ class RecognitionEngine(
             return
         }
         active.scans += 1
-        val outcome = try {
-            scanner.scan(active.packageName, active.windowId)
-        } catch (_: Exception) {
-            ScanOutcome(nodes = emptyList(), complete = false, failed = true)
-        }
+        val outcome = scan(active)
         if (session !== active || active.finished) return
 
         // Synchronous window queries may outlast one or more rules while the deadline
@@ -272,7 +350,6 @@ class RecognitionEngine(
         }
         if (outcome.staleWindow) {
             onScan(ScanReport(active.id, active.scans, 0, RejectReason.STALE_WINDOW, 0, false, elapsed))
-            staleLaunch = null
             finishRejected(active, RejectReason.STALE_WINDOW)
             return
         }
@@ -296,20 +373,7 @@ class RecognitionEngine(
         )
 
         when (decision) {
-            is Decision.Candidate -> {
-                onScan(ScanReport(active.id, active.scans, 1, null, outcome.nodes.size, outcome.complete, elapsed))
-                endSession(active)
-                onOutcome(
-                    SessionOutcome.CandidateFound(
-                        sessionId = active.id,
-                        policyVersion = active.policyVersion,
-                        packageName = active.packageName,
-                        activity = active.activity,
-                        scans = active.scans,
-                        ruleId = decision.ruleId
-                    )
-                )
-            }
+            is Decision.Candidate -> verifyBeforeClick(active, outcome, elapsed)
             is Decision.Skip -> {
                 onScan(ScanReport(active.id, active.scans, 0, decision.reason, outcome.nodes.size, outcome.complete, elapsed))
                 when (decision.reason) {
@@ -325,6 +389,291 @@ class RecognitionEngine(
                 }
             }
         }
+    }
+
+    /**
+     * A unique candidate was recognized. Re-read the current window/tree and re-run the whole
+     * match before a click may be claimed. All of this is synchronous on the engine thread;
+     * any event injected during the read (pause, policy update, disconnect, window change)
+     * cancels the session and is observed through the session-token checks below.
+     */
+    private fun verifyBeforeClick(active: Session, firstOutcome: ScanOutcome, elapsed: Long) {
+        onScan(ScanReport(active.id, active.scans, 1, null, firstOutcome.nodes.size, firstOutcome.complete, elapsed))
+        if (session !== active || active.finished || active.attempted) return
+
+        if (active.scans >= config.maxScansPerSession) {
+            // The verification read has no budget left; never click on an unverified candidate.
+            finishRejected(active, RejectReason.BUDGET_EXHAUSTED)
+            return
+        }
+        active.scans += 1
+        val verified = scan(active)
+        if (session !== active || active.finished) return
+
+        val verifyElapsed = clock.nowMs() - active.startedAtMs
+        if (verifyElapsed >= active.maxTimeoutMs) {
+            onVerification(VerificationReport(active.id, active.scans, false, RejectReason.EXPIRED, verified.nodes.size, verifyElapsed))
+            finishRejected(active, RejectReason.EXPIRED)
+            return
+        }
+        if (verified.staleWindow || (verified.windowBounds != null && verified.windowBounds != firstOutcome.windowBounds)) {
+            onVerification(VerificationReport(active.id, active.scans, false, RejectReason.STALE_WINDOW, 0, verifyElapsed))
+            finishRejected(active, RejectReason.STALE_WINDOW)
+            return
+        }
+        val windowBounds = verified.windowBounds
+        if (verified.failed || windowBounds == null) {
+            onVerification(VerificationReport(active.id, active.scans, false, RejectReason.SCAN_FAILED, verified.nodes.size, verifyElapsed))
+            finishRejected(active, RejectReason.SCAN_FAILED)
+            return
+        }
+
+        // Re-check service/policy identity at the completion of the fresh read.
+        if (!running) {
+            finishCancelled(active, RejectReason.SERVICE_PAUSED)
+            return
+        }
+        val currentPolicy = policy
+        if (currentPolicy == null || currentPolicy.version != active.policyVersion) {
+            finishCancelled(active, RejectReason.POLICY_CHANGED)
+            return
+        }
+        if (session !== active || active.finished || active.attempted) return
+
+        val decision = matcher.decide(
+            MatchInput(
+                packageName = active.packageName,
+                activity = active.activity,
+                elapsedMs = verifyElapsed,
+                nodes = verified.nodes,
+                scanComplete = verified.complete,
+                windowBounds = windowBounds
+            ),
+            active.rules
+        )
+        when (decision) {
+            is Decision.Skip -> {
+                onVerification(VerificationReport(active.id, active.scans, false, decision.reason, verified.nodes.size, verifyElapsed))
+                when (decision.reason) {
+                    // The target moved / changed between recognition and execution. The stale locator
+                    // is discarded; only a later content event may re-identify a stable target while
+                    // time and scan budget remain.
+                    RejectReason.NO_MATCH,
+                    RejectReason.NOT_CLICKABLE,
+                    RejectReason.OUT_OF_REGION -> {
+                        if (active.scans >= config.maxScansPerSession) {
+                            finishRejected(active, RejectReason.BUDGET_EXHAUSTED)
+                        }
+                    }
+                    else -> finishRejected(active, decision.reason)
+                }
+            }
+            is Decision.Candidate -> {
+                onVerification(VerificationReport(active.id, active.scans, true, null, verified.nodes.size, verifyElapsed))
+                claimAndClick(active, currentPolicy, verified.nodes, verified.complete, windowBounds)
+            }
+        }
+    }
+
+    private fun claimAndClick(
+        active: Session,
+        currentPolicy: RecognitionPolicy,
+        nodes: List<NodeSnapshot>,
+        complete: Boolean,
+        windowBounds: RectI
+    ) {
+        if (session !== active || active.finished || active.attempted) return
+        if (!running) {
+            finishCancelled(active, RejectReason.SERVICE_PAUSED)
+            return
+        }
+        if (currentPolicy.version != active.policyVersion || policy?.version != active.policyVersion) {
+            finishCancelled(active, RejectReason.POLICY_CHANGED)
+            return
+        }
+
+        // Final pure re-check against the claim instant: deadline, rule validity, uniqueness,
+        // clickability, bounds and region using the freshly read snapshots only.
+        val claimElapsed = clock.nowMs() - active.startedAtMs
+        val claimDecision = matcher.decide(
+            MatchInput(
+                packageName = active.packageName,
+                activity = active.activity,
+                elapsedMs = claimElapsed,
+                nodes = nodes,
+                scanComplete = complete,
+                windowBounds = windowBounds
+            ),
+            active.rules
+        )
+        if (claimDecision !is Decision.Candidate) {
+            finishRejected(active, (claimDecision as Decision.Skip).reason)
+            return
+        }
+        if (claimElapsed >= active.maxTimeoutMs) {
+            finishRejected(active, RejectReason.EXPIRED)
+            return
+        }
+
+        // The Android clicker performs one last bounded walk to obtain a live node.
+        if (active.scans >= config.maxScansPerSession) {
+            finishRejected(active, RejectReason.BUDGET_EXHAUSTED)
+            return
+        }
+        active.scans++
+        val rule = active.rules.singleOrNull { it.id == claimDecision.ruleId }
+            ?: return finishRejected(active, RejectReason.CONFLICT)
+        // Claim the single attempt before any system call. No suspension from here until
+        // performAction returns, so pause/policy/window changes cannot interleave.
+        active.attempted = true
+        val request = ClickRequest(
+            sessionId = active.id,
+            policyVersion = active.policyVersion,
+            packageName = active.packageName,
+            activity = active.activity,
+            windowId = active.windowId,
+            ruleId = claimDecision.ruleId,
+            expiresAtMs = active.startedAtMs + rule.timeoutMs,
+            viewId = claimDecision.locator.viewId,
+            className = claimDecision.locator.className,
+            bounds = claimDecision.locator.bounds,
+            windowBounds = windowBounds
+        )
+        val result = try {
+            clicker.click(request)
+        } catch (_: Exception) {
+            ClickResult.Failed
+        }
+        if (session !== active || active.finished) return
+        val confirmedContent = currentPolicy.confirmedContentActivities[active.packageName]
+        val scansAtClick = active.scans
+        val sessionId = active.id
+        val policyVersion = active.policyVersion
+        val pkg = active.packageName
+        val activity = active.activity
+        // The session ends now: a second request for the same launch is impossible.
+        endSession(active)
+
+        when (result) {
+            ClickResult.Accepted -> {
+                onOutcome(SessionOutcome.ActionSubmitted(sessionId, policyVersion, pkg, activity, scansAtClick, claimDecision.ruleId))
+                if (confirmedContent == null) {
+                    onOutcome(
+                        SessionOutcome.Unconfirmed(
+                            sessionId, policyVersion, pkg, activity, scansAtClick,
+                            claimDecision.ruleId, RejectReason.NO_POST_CONDITION
+                        )
+                    )
+                } else {
+                    startConfirmation(
+                        sessionId, policyVersion, pkg, activity, active.windowId,
+                        claimDecision.ruleId, confirmedContent, scansAtClick
+                    )
+                }
+            }
+            ClickResult.Refused -> onOutcome(
+                SessionOutcome.Unconfirmed(sessionId, policyVersion, pkg, activity, scansAtClick, claimDecision.ruleId, RejectReason.CLICK_REFUSED)
+            )
+            ClickResult.Failed -> onOutcome(
+                SessionOutcome.Unconfirmed(sessionId, policyVersion, pkg, activity, scansAtClick, claimDecision.ruleId, RejectReason.CLICK_FAILED)
+            )
+            is ClickResult.NotActionable -> onOutcome(
+                SessionOutcome.Rejected(sessionId, policyVersion, pkg, activity, scansAtClick, result.reason)
+            )
+        }
+    }
+
+    private fun startConfirmation(
+        sessionId: Long,
+        policyVersion: Long,
+        packageName: String,
+        activity: String,
+        splashWindowId: Long,
+        ruleId: String,
+        confirmedContentActivity: String,
+        scans: Int
+    ) {
+        val pending = Confirmation(
+            sessionId = sessionId,
+            policyVersion = policyVersion,
+            packageName = packageName,
+            activity = activity,
+            splashWindowId = splashWindowId,
+            ruleId = ruleId,
+            confirmedContentActivity = confirmedContentActivity,
+            scans = scans,
+            startedAtMs = clock.nowMs()
+        )
+        confirmation = pending
+        pending.timeoutJob = scope.launch {
+            delay(config.confirmationWindowMs)
+            if (confirmation === pending && !pending.finished) {
+                finishConfirmation(pending, confirmed = false, reason = RejectReason.CONFIRMATION_TIMEOUT)
+            }
+        }
+    }
+
+    private fun handleConfirmationWindow(
+        pending: Confirmation,
+        packageName: String,
+        resolvedActivity: String,
+        windowId: Long,
+        eventAgeMs: Long
+    ) {
+        if (pending.finished) return
+        val elapsed = clock.nowMs() - pending.startedAtMs
+        if (elapsed >= config.confirmationWindowMs) {
+            finishConfirmation(pending, false, RejectReason.CONFIRMATION_TIMEOUT)
+            return
+        }
+        if (packageName == pending.packageName &&
+            resolvedActivity == pending.confirmedContentActivity &&
+            // A backlogged window event can predate the accepted click.
+            eventAgeMs <= elapsed &&
+            windowId != pending.splashWindowId
+        ) {
+            finishConfirmation(pending, confirmed = true, reason = null)
+            return
+        }
+        // A duplicate window-state event for the very splash window that was clicked keeps observing.
+        if (packageName == pending.packageName &&
+            resolvedActivity == pending.activity &&
+            windowId == pending.splashWindowId
+        ) {
+            return
+        }
+        // Another ad page, an external app, a same-window page switch or any other window transition
+        // is not positive evidence. Observation ends as unconfirmed and never clicks again.
+        finishConfirmation(pending, confirmed = false, reason = RejectReason.STALE_WINDOW)
+    }
+
+    private fun finishConfirmation(pending: Confirmation, confirmed: Boolean, reason: RejectReason?) {
+        if (pending.finished) return
+        pending.finished = true
+        pending.timeoutJob?.cancel()
+        if (confirmation === pending) confirmation = null
+        if (confirmed) {
+            onOutcome(
+                SessionOutcome.Confirmed(
+                    pending.sessionId, pending.policyVersion, pending.packageName,
+                    pending.activity, pending.scans, pending.ruleId
+                )
+            )
+        } else {
+            onOutcome(
+                SessionOutcome.Unconfirmed(
+                    pending.sessionId, pending.policyVersion, pending.packageName,
+                    pending.activity, pending.scans, pending.ruleId,
+                    reason ?: RejectReason.CONFIRMATION_TIMEOUT
+                )
+            )
+        }
+    }
+
+    private fun scan(active: Session): ScanOutcome = try {
+        scanner.scan(active.packageName, active.windowId)
+    } catch (_: Exception) {
+        ScanOutcome(nodes = emptyList(), complete = false, failed = true)
     }
 
     private fun onDeadline(sessionId: Long) {
@@ -373,7 +722,6 @@ class RecognitionEngine(
             session = null
             activeSessionId = null
         }
-        staleLaunch = LaunchKey(active.packageName, active.activity, active.windowId)
         cooldownUntil[active.packageName] = clock.nowMs() + config.cooldownMs
     }
 

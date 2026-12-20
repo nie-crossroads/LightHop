@@ -21,8 +21,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Session engine tests using virtual time. Covers the recognition parts of T01, T06–T09,
- * T19–T21 and T30. Nothing in the engine can click.
+ * Session engine tests using virtual time. Covers session control, recognition parts of
+ * T01, T06–T09, T19–T21 and T30, and the guarded single-click path of P2.
+ * Nothing in the engine can click without the injected [NodeClicker].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecognitionEngineTest {
@@ -76,7 +77,7 @@ class RecognitionEngineTest {
     private class ScriptedScanner : NodeScanner {
         var calls: Int = 0
             private set
-        var requestedPackages = mutableListOf<String>()
+        val requestedPackages = mutableListOf<String>()
         var defaultOutcome: () -> ScanOutcome = { opponentNoMatch() }
         val queue = ArrayDeque<() -> ScanOutcome>()
 
@@ -92,11 +93,22 @@ class RecognitionEngineTest {
         }
     }
 
+    private class RecordingClicker : NodeClicker {
+        val requests = mutableListOf<ClickRequest>()
+        var result: (ClickRequest) -> ClickResult = { ClickResult.Accepted }
+        override fun click(request: ClickRequest): ClickResult {
+            requests += request
+            return result(request)
+        }
+    }
+
     private class Harness(
         val engine: RecognitionEngine,
         val scanner: ScriptedScanner,
+        val clicker: RecordingClicker,
         val outcomes: MutableList<SessionOutcome>,
         val scans: MutableList<ScanReport>,
+        val verifications: MutableList<VerificationReport>,
         val starts: MutableList<Long>
     )
 
@@ -104,24 +116,36 @@ class RecognitionEngineTest {
         rules: List<CompiledRule> = listOf(rule()),
         allowedPackages: Set<String> = setOf(pkg),
         policyVersion: Long = 1L,
-        config: RecognitionConfig = RecognitionConfig()
+        config: RecognitionConfig = RecognitionConfig(),
+        confirmed: Map<String, String> = mapOf(pkg to resolveActivityName(pkg, ".ContentActivity")),
+        clicker: RecordingClicker = RecordingClicker(),
+        scanner: ScriptedScanner = ScriptedScanner()
     ): Harness {
-        val scanner = ScriptedScanner()
         val outcomes = mutableListOf<SessionOutcome>()
         val scans = mutableListOf<ScanReport>()
+        val verifications = mutableListOf<VerificationReport>()
         val starts = mutableListOf<Long>()
         val engine = RecognitionEngine(
             scope = this,
             clock = MonotonicClock { testScheduler.currentTime },
             scanner = scanner,
             config = config,
+            clicker = clicker,
             onSessionStarted = { sessionId, _ -> starts += sessionId },
             onScan = { scans += it },
+            onVerification = { verifications += it },
             onOutcome = { outcomes += it }
         )
-        engine.updatePolicy(RecognitionPolicy(policyVersion, allowedPackages, rules))
+        engine.updatePolicy(
+            RecognitionPolicy(
+                version = policyVersion,
+                allowedPackages = allowedPackages,
+                rules = rules,
+                confirmedContentActivities = confirmed
+            )
+        )
         engine.setRunning(true)
-        return Harness(engine, scanner, outcomes, scans, starts)
+        return Harness(engine, scanner, clicker, outcomes, scans, verifications, starts)
     }
 
     private fun TestScope.advance(ms: Long) {
@@ -129,23 +153,51 @@ class RecognitionEngineTest {
         runCurrent()
     }
 
+    private fun Harness.confirm(windowId: Long = 90L) {
+        engine.onWindowState(pkg, content, windowId)
+    }
+
     @Test
-    fun immediateFirstScan_findsUniqueCandidate() = runTest {
+    fun immediateFirstScan_findsUniqueCandidate_reVerifiesAndClicksOnce() = runTest {
         val h = harness()
         h.scanner.defaultOutcome = { outcome(skipNode("LEFT_LOW")) }
 
         h.engine.onWindowState(pkg, splash, 11L)
 
-        assertEquals(1, h.scanner.calls)
+        // P2: the recognition scan is followed by a fresh verification read before clicking.
+        assertEquals(2, h.scanner.calls)
+        assertTrue(h.verifications.single().candidate)
+        assertEquals(1, h.clicker.requests.size)
+        val request = h.clicker.requests.single()
+        assertEquals("r1", request.ruleId)
+        assertEquals(skipId, request.viewId)
+        assertEquals(boundsAt("LEFT_LOW"), request.bounds)
         assertEquals(1, h.outcomes.size)
-        val outcome = h.outcomes.single() as SessionOutcome.CandidateFound
-        assertEquals("r1", outcome.ruleId)
-        assertEquals(1, outcome.scans)
+        val submitted = h.outcomes.single() as SessionOutcome.ActionSubmitted
+        assertEquals("r1", submitted.ruleId)
+        assertEquals(1L, submitted.sessionId)
         assertNull(h.engine.activeSessionId)
-        // Session ends immediately; later content changes must not scan again.
+        assertEquals(1L, h.engine.awaitingConfirmationSessionId)
+
+        // Content updates during observation never scan or click again.
         h.engine.onContentChanged(pkg, 11L)
         advance(500)
-        assertEquals(1, h.scanner.calls)
+        assertEquals(2, h.scanner.calls)
+        assertEquals(1, h.clicker.requests.size)
+        assertEquals(1, h.outcomes.size)
+
+        // Known content page in a new window confirms the skip inside the observation window.
+        h.confirm(90L)
+        val confirmed = h.outcomes.last() as SessionOutcome.Confirmed
+        assertEquals("r1", confirmed.ruleId)
+        assertEquals(2, h.outcomes.size)
+        assertNull(h.engine.awaitingConfirmationSessionId)
+
+        // After confirmation the content page opens no new session.
+        advance(4000)
+        h.engine.onContentChanged(pkg, 90L)
+        advance(500)
+        assertEquals(1, h.clicker.requests.size)
     }
 
     @Test
@@ -154,22 +206,23 @@ class RecognitionEngineTest {
         advance(60_000)
         assertEquals(0, h.scanner.calls)
         assertEquals(0, h.outcomes.size)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
-    fun t01_multipleLaunchesRotatePositions() = runTest {
+    fun t01_multipleLaunchesRotatePositions_oneClickAndConfirmationEach() = runTest {
         val h = harness()
         val positions = listOf("LEFT_LOW", "TOP_RIGHT", "TOP_LEFT")
-        var next = 0
-        h.scanner.defaultOutcome = { outcome(skipNode(positions[next++ % positions.size])) }
-
-        for (launch in 0 until positions.size) {
-            h.engine.onWindowState(pkg, splash, 100L + launch)
-            assertEquals(launch + 1, h.outcomes.size)
-            assertTrue(h.outcomes.last() is SessionOutcome.CandidateFound)
+        for ((index, position) in positions.withIndex()) {
+            h.scanner.defaultOutcome = { outcome(skipNode(position)) }
+            h.engine.onWindowState(pkg, splash, 100L + index)
+            h.confirm(200L + index)
+            assertEquals(index + 1, h.clicker.requests.size)
+            assertEquals(boundsAt(position), h.clicker.requests.last().bounds)
+            assertEquals(index + 1, h.outcomes.count { it is SessionOutcome.Confirmed })
             advance(3000)
         }
-        assertEquals(3, h.scanner.calls)
+        assertEquals(3, h.clicker.requests.size)
         assertEquals(listOf(1L, 2L, 3L), h.starts)
     }
 
@@ -208,17 +261,33 @@ class RecognitionEngineTest {
         h.engine.onWindowState(pkg, splash, 11L)
         assertEquals(RejectReason.EXPIRED, (h.outcomes.single() as SessionOutcome.Rejected).reason)
         assertEquals(0, h.scans.single().candidateCount)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
     fun t06_slowScan_onlyUsesRulesStillValidAtCompletion() = runTest {
         val h = harness(rules = listOf(rule("a", timeoutMs = 3000), rule("b", timeoutMs = 5000)))
-        h.scanner.defaultOutcome = {
+        h.scanner.queue += {
             advanceTimeBy(3000)
             outcome(skipNode("TOP_RIGHT"))
         }
+        h.scanner.queue += { outcome(skipNode("TOP_RIGHT")) }
         h.engine.onWindowState(pkg, splash, 11L)
-        assertEquals("b", (h.outcomes.single() as SessionOutcome.CandidateFound).ruleId)
+        assertEquals(1, h.clicker.requests.size)
+        assertEquals("b", h.clicker.requests.single().ruleId)
+    }
+
+    @Test
+    fun t06_verificationReadPastDeadline_neverClicks() = runTest {
+        val h = harness(rules = listOf(rule(timeoutMs = 5000)))
+        h.scanner.queue += { outcome(skipNode("TOP_RIGHT")) }
+        h.scanner.queue += {
+            advanceTimeBy(5000)
+            outcome(skipNode("TOP_RIGHT"))
+        }
+        h.engine.onWindowState(pkg, splash, 11L)
+        assertEquals(RejectReason.EXPIRED, (h.outcomes.single() as SessionOutcome.Rejected).reason)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -232,6 +301,7 @@ class RecognitionEngineTest {
         advance(150)
         assertEquals(1, h.scanner.calls)
         assertEquals(RejectReason.STALE_WINDOW, (h.outcomes.single() as SessionOutcome.Cancelled).reason)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -244,18 +314,22 @@ class RecognitionEngineTest {
         assertEquals(1, h.scanner.calls)
         assertEquals(RejectReason.STALE_WINDOW, (h.outcomes.single() as SessionOutcome.Cancelled).reason)
         assertNull(h.engine.activeSessionId)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
     fun t08_mutablePolicyInputs_cannotWidenPublishedRules() = runTest {
         val regions = mutableSetOf(Region.LEFT_LOW)
+        val confirmed = mutableMapOf(pkg to resolveActivityName(pkg, ".ContentActivity"))
         val rules = mutableListOf(rule(regions = regions))
-        val h = harness(rules = rules)
+        val h = harness(rules = rules, confirmed = confirmed)
         regions.add(Region.ANY)
         rules.add(rule("extra"))
+        confirmed[pkg] = "com.lighthop.testapp.FakeAdActivity"
         h.scanner.defaultOutcome = { outcome(skipNode("TOP_RIGHT")) }
         h.engine.onWindowState(pkg, splash, 11L)
         assertEquals(RejectReason.OUT_OF_REGION, h.scans.single().reason)
+        assertEquals(0, h.clicker.requests.size)
         h.engine.setRunning(false)
     }
 
@@ -287,23 +361,27 @@ class RecognitionEngineTest {
         advance(500)
         assertEquals("events after expiry must not extend or restart the session", 5, h.scanner.calls)
         assertEquals(1, h.outcomes.size)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
-    fun t06_candidateJustBeforeTimeoutIsAccepted() = runTest {
+    fun t06_candidateJustBeforeTimeout_isClickedAndNotAlsoExpired() = runTest {
         val h = harness(rules = listOf(rule(timeoutMs = 5000)))
         h.scanner.queue += { outcome() }
+        h.scanner.queue += { outcome(skipNode("TOP_RIGHT")) }
         h.scanner.queue += { outcome(skipNode("TOP_RIGHT")) }
 
         h.engine.onWindowState(pkg, splash, 11L)
         advance(4800)
         h.engine.onContentChanged(pkg, 11L) // scan scheduled for t = 4900
         advance(100)
-        val last = h.outcomes.last()
-        assertTrue("expected CandidateFound but was $last", last is SessionOutcome.CandidateFound)
+        val last = h.outcomes.single()
+        assertTrue("expected ActionSubmitted but was $last", last is SessionOutcome.ActionSubmitted)
+        assertEquals(1, h.clicker.requests.size)
 
         advance(500) // would have been the deadline; must not also report EXPIRED
         assertEquals(1, h.outcomes.size)
+        assertEquals(1, h.clicker.requests.size)
     }
 
     @Test
@@ -319,6 +397,7 @@ class RecognitionEngineTest {
         val last = h.outcomes.last()
         assertTrue("expected Rejected(EXPIRED) but was $last", last is SessionOutcome.Rejected && last.reason == RejectReason.EXPIRED)
         assertEquals(1, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -336,6 +415,25 @@ class RecognitionEngineTest {
         assertTrue("expected BUDGET_EXHAUSTED but was $last", last is SessionOutcome.Rejected && last.reason == RejectReason.BUDGET_EXHAUSTED)
         assertNull(h.engine.activeSessionId)
         assertEquals(1, h.outcomes.size)
+        assertEquals(0, h.clicker.requests.size)
+    }
+
+    @Test
+    fun t09_candidateOnEighthScan_hasNoVerificationBudget_neverClicks() = runTest {
+        val h = harness(rules = listOf(rule(timeoutMs = 8000)))
+        repeat(7) { h.scanner.queue += { outcome() } }
+        h.scanner.queue += { outcome(skipNode("TOP_RIGHT")) }
+
+        h.engine.onWindowState(pkg, splash, 11L) // slot 1
+        repeat(7) {
+            advance(200)
+            h.engine.onContentChanged(pkg, 11L)
+            advance(100)
+        }
+        assertEquals(8, h.scanner.calls)
+        val last = h.outcomes.last()
+        assertTrue("expected BUDGET_EXHAUSTED but was $last", last is SessionOutcome.Rejected && last.reason == RejectReason.BUDGET_EXHAUSTED)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -350,6 +448,7 @@ class RecognitionEngineTest {
         h.engine.onContentChanged(pkg, 11L)
         advance(1000)
         assertEquals(1, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -361,10 +460,11 @@ class RecognitionEngineTest {
         val last = h.outcomes.single()
         assertTrue("expected INCOMPLETE_SCAN but was $last", last is SessionOutcome.Rejected && last.reason == RejectReason.INCOMPLETE_SCAN)
         assertEquals(1, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
-    fun t19_restrictedRule_movedOutOfRegionEndsWithReject() = runTest {
+    fun t19_restrictedRule_movedOutOfRegionEndsWithReject_neverClicks() = runTest {
         val h = harness(rules = listOf(rule(regions = setOf(Region.LEFT_LOW, Region.TOP_RIGHT, Region.TOP_LEFT))))
         h.scanner.queue += { outcome() }
         h.scanner.queue += { outcome(skipNode("CENTER")) }
@@ -381,23 +481,27 @@ class RecognitionEngineTest {
         val last = h.outcomes.last()
         assertTrue("expected Rejected(EXPIRED) but was $last", last is SessionOutcome.Rejected && last.reason == RejectReason.EXPIRED)
         assertEquals(2, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
-    fun notClickableThenClickable_isRescannedWithinSession() = runTest {
+    fun notClickableThenClickable_isReVerifiedAndClickedOnce() = runTest {
         val h = harness()
         h.scanner.queue += { outcome(skipNode("TOP_RIGHT", clickable = false)) }
+        h.scanner.queue += { outcome(skipNode("TOP_RIGHT", clickable = true)) }
         h.scanner.queue += { outcome(skipNode("TOP_RIGHT", clickable = true)) }
 
         h.engine.onWindowState(pkg, splash, 11L)
         assertEquals(RejectReason.NOT_CLICKABLE, h.scans.single().reason)
         assertEquals(0, h.outcomes.size)
+        assertEquals(0, h.clicker.requests.size)
 
         advance(500)
         h.engine.onContentChanged(pkg, 11L)
         advance(100)
-        assertTrue(h.outcomes.single() is SessionOutcome.CandidateFound)
-        assertEquals(2, h.scanner.calls)
+        assertTrue(h.outcomes.single() is SessionOutcome.ActionSubmitted)
+        assertEquals(3, h.scanner.calls)
+        assertEquals(1, h.clicker.requests.size)
     }
 
     @Test
@@ -417,6 +521,7 @@ class RecognitionEngineTest {
         h.engine.onContentChanged(pkg, 11L)
         advance(1000)
         assertEquals(1, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -430,6 +535,7 @@ class RecognitionEngineTest {
         assertTrue("expected STALE_WINDOW but was $last", last is SessionOutcome.Cancelled && last.reason == RejectReason.STALE_WINDOW)
         advance(500)
         assertEquals(1, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -442,6 +548,7 @@ class RecognitionEngineTest {
         val last = h.outcomes.single()
         assertTrue("expected STALE_WINDOW but was $last", last is SessionOutcome.Cancelled && last.reason == RejectReason.STALE_WINDOW)
         assertEquals(1, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -449,10 +556,11 @@ class RecognitionEngineTest {
         val h = harness()
         h.scanner.queue += { outcome() }
         h.scanner.queue += { outcome(skipNode("TOP_RIGHT")) }
+        h.scanner.queue += { outcome(skipNode("TOP_RIGHT")) }
 
         h.engine.onWindowState(pkg, splash, 11L)
         advance(50)
-        h.engine.onContentChanged(pkg, 11L) // pending scan scheduled for t = 100
+        h.engine.onContentChanged(pkg, 11L) // pending scan scheduled for t = 150
         h.engine.setRunning(false)
         val last = h.outcomes.single()
         assertTrue("expected Cancelled(SERVICE_PAUSED) but was $last", last is SessionOutcome.Cancelled && last.reason == RejectReason.SERVICE_PAUSED)
@@ -465,12 +573,14 @@ class RecognitionEngineTest {
         h.engine.onContentChanged(pkg, 11L)
         advance(500)
         assertEquals("no replay without a new launch event", 1, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
 
-        // A credible new launch after the cooldown works again.
+        // A credible new launch after the cooldown works again and clicks once.
         advance(3000)
         h.engine.onWindowState(pkg, splash, 12L)
-        assertEquals(2, h.scanner.calls)
-        assertTrue(h.outcomes.last() is SessionOutcome.CandidateFound)
+        assertTrue(h.outcomes.last() is SessionOutcome.ActionSubmitted)
+        assertEquals(3, h.scanner.calls)
+        assertEquals(1, h.clicker.requests.size)
     }
 
     @Test
@@ -487,11 +597,13 @@ class RecognitionEngineTest {
         advance(3000)
         h.engine.onWindowState(pkg, splash, 12L)
         assertEquals(1, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
 
         h.engine.setRunning(true)
         advance(3000)
         h.engine.onWindowState(pkg, splash, 13L)
         assertEquals(2, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -499,19 +611,27 @@ class RecognitionEngineTest {
         val h = harness(policyVersion = 1L)
         h.scanner.queue += { outcome() }
         h.scanner.queue += { outcome(skipNode("LEFT_LOW")) }
+        h.scanner.queue += { outcome(skipNode("LEFT_LOW")) }
 
         h.engine.onWindowState(pkg, splash, 11L)
         h.engine.updatePolicy(
-            RecognitionPolicy(version = 2L, allowedPackages = setOf(pkg), rules = listOf(rule(id = "r2")))
+            RecognitionPolicy(
+                version = 2L,
+                allowedPackages = setOf(pkg),
+                rules = listOf(rule(id = "r2")),
+                confirmedContentActivities = mapOf(pkg to resolveActivityName(pkg, ".ContentActivity"))
+            )
         )
         val last = h.outcomes.single()
         assertTrue("expected POLICY_CHANGED but was $last", last is SessionOutcome.Cancelled && last.reason == RejectReason.POLICY_CHANGED)
+        assertEquals(0, h.clicker.requests.size)
 
         advance(3000)
         h.engine.onWindowState(pkg, splash, 12L)
-        val found = h.outcomes.last() as SessionOutcome.CandidateFound
-        assertEquals(2L, found.policyVersion)
-        assertEquals("r2", found.ruleId)
+        val submitted = h.outcomes.last() as SessionOutcome.ActionSubmitted
+        assertEquals(2L, submitted.policyVersion)
+        assertEquals("r2", submitted.ruleId)
+        assertEquals("r2", h.clicker.requests.single().ruleId)
     }
 
     @Test
@@ -520,21 +640,27 @@ class RecognitionEngineTest {
         h.scanner.defaultOutcome = { outcome(skipNode("TOP_RIGHT")) }
 
         h.engine.onWindowState(pkg, splash, 11L)
-        assertEquals(1, h.scanner.calls)
-
-        // Repeated window-state events for the same launch (immediately and after cooldown) do nothing.
+        assertEquals(1, h.clicker.requests.size)
+        // Duplicate same-window splash event while awaiting confirmation: ignored, no second click.
         h.engine.onWindowState(pkg, splash, 11L)
-        advance(4000)
-        h.engine.onWindowState(pkg, splash, 11L)
-        assertEquals(1, h.scanner.calls)
+        assertEquals(1, h.clicker.requests.size)
         assertEquals(1, h.outcomes.size)
 
-        // Credible departure (another page) followed by a new launch opens a new session.
-        h.engine.onWindowState(pkg, content, 11L)
-        advance(100)
-        h.engine.onWindowState(pkg, splash, 12L)
-        assertEquals(2, h.scanner.calls)
-        assertTrue(h.outcomes.last() is SessionOutcome.CandidateFound)
+        // Credible departure (known content page) confirms the first skip.
+        h.confirm(90L)
+        assertTrue(h.outcomes.last() is SessionOutcome.Confirmed)
+
+        // After the cooldown a new launch opens a new session and clicks once.
+        advance(3000)
+        h.engine.onWindowState(pkg, splash, 13L)
+        assertEquals(2, h.clicker.requests.size)
+        assertTrue(h.outcomes.last() is SessionOutcome.ActionSubmitted)
+
+        // Repeated window-state events for the same launch do nothing.
+        h.engine.onWindowState(pkg, splash, 13L)
+        h.engine.onContentChanged(pkg, 13L)
+        advance(500)
+        assertEquals(2, h.clicker.requests.size)
     }
 
     @Test
@@ -542,19 +668,22 @@ class RecognitionEngineTest {
         val h = harness()
         h.scanner.defaultOutcome = { outcome(skipNode("LEFT_LOW")) }
 
-        h.engine.onWindowState(pkg, splash, 11L)
-        assertEquals(1, h.scanner.calls)
+        h.engine.onWindowState(pkg, splash, 11L) // click at t = 0, cooldown until t = 3000
+        assertEquals(1, h.clicker.requests.size)
+        h.confirm(90L)
 
         // A brand-new launch inside the 3s cooldown is ignored, even with a new window ID.
         advance(100)
         h.engine.onWindowState(pkg, splash, 12L)
+        assertEquals(1, h.clicker.requests.size)
+
         advance(2799) // t = 2899
         h.engine.onWindowState(pkg, splash, 13L)
-        assertEquals(1, h.scanner.calls)
+        assertEquals(1, h.clicker.requests.size)
 
         advance(101) // t = 3000: cooldown elapsed
         h.engine.onWindowState(pkg, splash, 14L)
-        assertEquals(2, h.scanner.calls)
+        assertEquals(2, h.clicker.requests.size)
     }
 
     @Test
@@ -568,6 +697,7 @@ class RecognitionEngineTest {
         assertEquals(0, h.scanner.calls)
         assertEquals(0, h.outcomes.size)
         assertEquals(0, h.starts.size)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -579,6 +709,7 @@ class RecognitionEngineTest {
         advance(1000)
         assertEquals(0, h.scanner.calls)
         assertEquals(0, h.outcomes.size)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -592,6 +723,7 @@ class RecognitionEngineTest {
         h.engine.onContentChanged(pkg, 11L)
         advance(500)
         assertEquals(1, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -605,6 +737,7 @@ class RecognitionEngineTest {
         h.engine.onContentChanged(pkg, 11L)
         advance(500)
         assertEquals(1, h.scanner.calls)
+        assertEquals(0, h.clicker.requests.size)
     }
 
     @Test
@@ -616,5 +749,6 @@ class RecognitionEngineTest {
         val last = h.outcomes.single()
         assertTrue("expected SCAN_FAILED but was $last", last is SessionOutcome.Rejected && last.reason == RejectReason.SCAN_FAILED)
         assertNull(h.engine.activeSessionId)
+        assertEquals(0, h.clicker.requests.size)
     }
 }

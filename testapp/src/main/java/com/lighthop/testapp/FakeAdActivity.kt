@@ -11,9 +11,9 @@ class FakeAdActivity : Activity() {
         setContentView(R.layout.activity_fake_ad)
         val root = findViewById<FrameLayout>(R.id.fake_ad_root)
         val skip = TestViews.createSkipView(this, ButtonType.BUTTON, clickable = true)
-        skip.setOnClickListener {
-            // Negative sample: never triggered by LightHop.
-        }
+        var presses = 0
+        skip.setOnClickListener { presses++ }
+        reportNegativeCheck { presses }
         TestViews.addSkipView(root, skip, ButtonPosition.TOP_RIGHT)
     }
 }

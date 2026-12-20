@@ -180,7 +180,7 @@ private fun StatusCard(
             body = if (guideDismissed) {
                 "你暂未开启无障碍服务，轻跃不会读取任何页面。随时可以查看说明后再决定。"
             } else {
-                "轻跃需要系统无障碍服务，才能在指定应用的启动页识别「跳过」按钮。当前开发阶段只识别、不执行点击，数据只留在本机。"
+                "开启后，轻跃仅在受控测试应用的启动页识别「跳过」按钮。复核通过后，每次启动最多自动点击一次。数据只留在本机。"
             }
         }
         UiServiceStatus.WAITING_CONNECTION -> {
@@ -193,7 +193,7 @@ private fun StatusCard(
             dotColor = LightHopPalette.Success
             statusLabel = "已连接"
             title = "服务运行中"
-            body = "仅对受控测试应用识别指定启动页的控件，不会执行任何点击。"
+            body = "轻跃仅在受控测试应用的启动页识别「跳过」按钮。复核通过后，每次启动最多自动点击一次。"
         }
     }
 
@@ -239,7 +239,7 @@ private fun StatusCard(
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        text = "当前阶段：仅识别，不执行点击",
+                        text = "当前阶段：受控执行（仅测试应用）",
                         color = LightHopPalette.AccentText,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium
@@ -317,7 +317,7 @@ private fun PrimaryButton(text: String, onClick: () -> Unit) {
 private fun CapabilityCard(status: UiServiceStatus) {
     val rows = when (status) {
         UiServiceStatus.RUNNING -> listOf(
-            "只识别指定启动页的「跳过」控件，不执行点击",
+            "只识别指定启动页的「跳过」控件，复核通过后最多点击一次",
             "只使用控件 ID、位置、类型、可点击状态四项信息",
             "不读取按钮文字、页面正文或描述，不截屏"
         )

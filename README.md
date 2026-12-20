@@ -2,13 +2,13 @@
 
 **Android 专用 · 完全离线 · 仅跳过开屏广告 · 固定深色**
 
-[GitHub 仓库](https://github.com/nie-crossroads/LightHop) · 本项目计划公开发行，目前处于 **P0 工程准备** 与 **P1 只识别、不执行** 阶段。工程包含主应用和独立包名的受控测试应用。修订版已在一加 Ace 5 上通过受控回归。点击执行（P2）与 V1 主流程（P3 及之后）尚未开始，百度 App、哔哩哔哩、百度贴吧等目标应用尚未适配。贡献或使用代码助手前请先阅读 [AGENTS.md](AGENTS.md)。
+[GitHub 仓库](https://github.com/nie-crossroads/LightHop) · 本项目计划公开发行，目前处于 **P0 工程准备**、**P1 只识别、不执行** 与 **P2 受控执行和防误触** 阶段。工程包含主应用和独立包名的受控测试应用。P2 已在一加 Ace 5 上通过受控真机自测：仅对受控测试应用，在复核通过后最多请求一次节点点击，并区分请求提交、未确认与确认成功。V1 主流程（P3 及之后）尚未开始，百度 App、哔哩哔哩、百度贴吧等真实应用尚未适配。贡献或使用代码助手前请先阅读 [AGENTS.md](AGENTS.md)。
 
-## Android 工程（P0 / P1）
+## Android 工程（P0 / P1 / P2）
 
 - 技术栈：Kotlin 2.0.20、AGP 8.5.2、Gradle Wrapper 8.7、minSdk 26 / target 34、Compose BOM 2024.09.02、Material 3、Hilt、Room、DataStore。首测设备为一加 Ace 5（PKR110，Android 16）。
 - 固定深色 `#101116`，仅首页（授权状态、用途说明入口）与无障碍用途说明页；调试构建额外显示只含计数与原因枚举的调试观测面板。
-- P1 没有点击执行器。仅 Debug 注册无障碍服务，识别同一调试签名的受控测试应用（versionCode 1）。Release 没有已验证目标，不注册服务、不引导授权。
+- 仅 Debug 注册无障碍服务，识别同一调试签名的受控测试应用（versionCode 1）。Debug 点击器只作用于受控测试应用。它复核包名、窗口、锁屏状态、边界和规则期限，并在扫描预算内检查唯一的开屏标记和跳过按钮。只检查控件 ID、类型、位置与可点击状态四项，每次启动最多调用一次 `ACTION_CLICK`。Release 没有已验证目标，不注册服务、不引导授权，也不含点击实现。
 
 常用命令（Windows，已配置 JDK 17+ 与 Android SDK）：
 
@@ -19,7 +19,7 @@
 .\gradlew.bat :app:connectedDebugAndroidTest   # 需要已连接并授权的真机
 ```
 
-本地复验通过 67/67 项单测，主应用和测试应用的 Debug Lint 均为零错误，仍有警告。修订版在一加 Ace 5（Android 16）上通过 15/15 项插桩测试，覆盖首页、授权、受控识别与图标资源。见 05 实施与验收（`docs/05-roadmap.md`） 和图标对比（`docs/icon-comparison.png`）。
+P2 修订版在一加 Ace 5（Android 16）上通过 26/26 项真机插桩测试，含受控服务 21 项、首页 4 项、图标 1 项。连续 30 次独立冷启动均只点击一次并确认成功。负例零点击，未确认的请求不计成功。本地单测 109/109 通过。主应用和测试应用的 Debug Lint 均为零错误，仍有警告。详见本地验收记录（`docs/05-roadmap.md`）和图标对比（`docs/icon-comparison.png`）。
 
 ## 本地原型与资料
 

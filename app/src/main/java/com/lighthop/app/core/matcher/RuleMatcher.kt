@@ -21,7 +21,17 @@ enum class RejectReason {
     SCAN_FAILED,
     POLICY_CHANGED,
     SERVICE_PAUSED,
-    SERVICE_DISCONNECTED
+    SERVICE_DISCONNECTED,
+    /** The system rejected the single click request (`performAction` returned false). */
+    CLICK_REFUSED,
+    /** The click attempt threw or the target could not be re-located. Never retried. */
+    CLICK_FAILED,
+    /** The click was accepted but no positive post-click evidence arrived in time. */
+    CONFIRMATION_TIMEOUT,
+    /** The package has no configured post-click confirmation page, so success cannot be claimed. */
+    NO_POST_CONDITION,
+    /** No click port is available (e.g. release build stub). */
+    ACTION_UNAVAILABLE
 }
 
 data class MatchInput(

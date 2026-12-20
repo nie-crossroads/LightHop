@@ -63,6 +63,8 @@ class HomeScreenTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             waitForText("需要开启无障碍服务")
             composeRule.onNodeWithText("了解用途并开启").assertIsDisplayed()
+            composeRule.onNodeWithText("仅在受控测试应用的启动页", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("每次启动最多自动点击一次", substring = true).assertIsDisplayed()
             composeRule.onNodeWithText("了解用途并开启").performClick()
 
             waitForText("无障碍服务说明")
@@ -90,7 +92,7 @@ class HomeScreenTest {
     }
 
     @Test
-    fun connectedHome_showsRunningState_withoutExecutingClicksLabel() {
+    fun connectedHome_showsRunningState_andControlledClickScope() {
         ActivityScenario.launch(MainActivity::class.java).use {
             waitForText("需要开启无障碍服务")
 
@@ -105,7 +107,7 @@ class HomeScreenTest {
             )
 
             waitForText("服务运行中", 15_000)
-            composeRule.onNodeWithText("当前阶段：仅识别，不执行点击").assertIsDisplayed()
+            composeRule.onNodeWithText("当前阶段：受控执行（仅测试应用）").assertIsDisplayed()
             composeRule.onNodeWithText("查看服务说明").assertIsDisplayed()
             // Debug panel is visible only in debug builds and shows counters/enums only.
             composeRule.onNodeWithText("调试观测（仅调试构建）").performScrollTo().assertIsDisplayed()

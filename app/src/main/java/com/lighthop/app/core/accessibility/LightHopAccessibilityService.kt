@@ -10,10 +10,7 @@ import com.lighthop.app.core.engine.MonotonicClock
 import com.lighthop.app.core.engine.RecognitionEngine
 
 /**
- * P1 recognition-only accessibility service.
- *
- * There is intentionally no click executor in this class or this module's main source set:
- * the engine stops at a unique candidate and only reports counts/reason enums.
+ * P2 service. Only the debug build registers it and supplies a guarded clicker.
  */
 class LightHopAccessibilityService : AccessibilityService() {
 
@@ -43,8 +40,12 @@ class LightHopAccessibilityService : AccessibilityService() {
             ),
             clock = MonotonicClock { SystemClock.elapsedRealtime() },
             scanner = scanner,
+            // Debug builds provide the guarded single-click port; release returns an
+            // unavailable stub and never registers this service.
+            clicker = DebugTargets.createClicker(this),
             onSessionStarted = { _, version -> RecognitionProbe.onSessionStarted(version) },
             onScan = { report -> RecognitionProbe.onScanReport(report) },
+            onVerification = { report -> RecognitionProbe.onVerification(report) },
             onOutcome = { outcome -> RecognitionProbe.onOutcome(outcome) }
         )
         created.updatePolicy(policy)
@@ -83,7 +84,10 @@ class LightHopAccessibilityService : AccessibilityService() {
                 )
                 if (!hasWindowIdentity) RecognitionProbe.onMissingWindowIdentity()
                 // A new window-state event on a splash page may open a new session.
-                activeEngine.onWindowState(packageName, activityClass.orEmpty(), windowId.toLong())
+                activeEngine.onWindowState(
+                    packageName, activityClass.orEmpty(), windowId.toLong(),
+                    SystemClock.uptimeMillis() - event.eventTime
+                )
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 RecognitionProbe.onTargetContentChange()
@@ -115,6 +119,9 @@ class LightHopAccessibilityService : AccessibilityService() {
         ServiceStatusStore.markDisconnected(interrupted)
         RecognitionProbe.onServiceDisconnected()
     }
+
+    internal fun ownsSession(sessionId: Long, version: Long): Boolean =
+        ServiceHandle.active === this && engine?.activeSessionId == sessionId && engine?.policyVersion == version
 
     internal fun engineForTests(): RecognitionEngine? = engine
 

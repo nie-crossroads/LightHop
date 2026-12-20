@@ -154,7 +154,7 @@ class NodeProjectorTest {
         val dir = File("src/main/java/com/lighthop/app/core/accessibility")
         assertTrue("expected accessibility sources at ${dir.absolutePath}", dir.isDirectory)
         val forbiddenTokens = listOf(
-            "performAction",
+            "performAction", // main sourceset must contain no click path at all (P2 clicker is debug-only)
             "findAccessibilityNodeInfosByText",
             "getText(",
             ".text",
@@ -174,6 +174,37 @@ class NodeProjectorTest {
                     codeOnly.contains(token)
                 )
             }
+        }
+    }
+
+    @Test
+    fun debugClicker_isTheOnlyClickCallSite_andReadsOnlyFourFields() {
+        val file = File("src/debug/java/com/lighthop/app/core/accessibility/AndroidNodeClicker.kt")
+        assertTrue("expected debug clicker at ${file.absolutePath}", file.isFile)
+        val codeOnly = file.readLines()
+            .map { it.trim() }
+            .filterNot { it.startsWith("*") || it.startsWith("//") || it.startsWith("/*") }
+            .joinToString("\n")
+        // Exactly one ACTION_CLICK call site, no gesture/coordinate/text fallbacks.
+        assertEquals(1, Regex("performAction\\s*\\(").findAll(codeOnly).count())
+        assertTrue(codeOnly.contains("performAction(AccessibilityNodeInfo.ACTION_CLICK)"))
+        listOf(
+            "findAccessibilityNodeInfosByText",
+            "getText(",
+            ".text",
+            "contentDescription",
+            "hintText",
+            "dispatchGesture",
+            "GestureDescription",
+            "performGlobalAction"
+        ).forEach { token ->
+            assertFalse("debug clicker must not reference '$token'", codeOnly.contains(token))
+        }
+        // The clicker resolves the node using only the four allowed node fields.
+        listOf(
+            "viewIdResourceName", "getBoundsInScreen", "className", "isClickable"
+        ).forEach { token ->
+            assertTrue("debug clicker must use allowed field '$token'", codeOnly.contains(token))
         }
     }
 
