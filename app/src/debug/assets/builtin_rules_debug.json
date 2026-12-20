@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "apps": [
+    {
+      "id": "testapp",
+      "name": "受控测试应用",
+      "packageName": "com.lighthop.testapp",
+      "monogram": "测",
+      "color": "#4DE3AD"
+    }
+  ],
+  "rules": [
+    {
+      "id": "testapp_splash_skip_any",
+      "packageName": "com.lighthop.testapp",
+      "name": "开屏跳过",
+      "activity": ".SplashActivity",
+      "viewId": "com.lighthop.testapp:id/skip_btn",
+      "type": "Button",
+      "regions": ["ANY"],
+      "timeoutMs": 5000,
+      "adapterVersion": { "min": 1, "max": 1 },
+      "requireSelfSignature": true,
+      "postCondition": ".ContentActivity",
+      "pageMarker": { "viewId": "com.lighthop.testapp:id/splash_ticker", "type": "TextView" },
+      "evidence": "受控测试应用 SplashActivity：唯一跳过按钮与启动页标记 splash_ticker",
+      "samples": [
+        { "region": "LEFT_LOW" },
+        { "region": "TOP_RIGHT" },
+        { "region": "TOP_LEFT" },
+        { "region": "RIGHT_LOW" },
+        { "region": "ANY" }
+      ]
+    },
+    {
+      "id": "testapp_ambiguous_skip_any",
+      "packageName": "com.lighthop.testapp",
+      "name": "歧义页回归",
+      "activity": ".AmbiguousActivity",
+      "viewId": "com.lighthop.testapp:id/skip_btn",
+      "type": "Button",
+      "regions": ["ANY"],
+      "timeoutMs": 5000,
+      "adapterVersion": { "min": 1, "max": 1 },
+      "requireSelfSignature": true,
+      "evidence": "受控歧义页：两个同 ID 可点击按钮，必须整页拒绝",
+      "samples": []
+    }
+  ]
+}

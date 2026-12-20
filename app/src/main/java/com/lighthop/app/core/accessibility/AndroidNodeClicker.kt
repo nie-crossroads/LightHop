@@ -4,36 +4,36 @@ import android.app.KeyguardManager
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
-import com.lighthop.app.config.DebugTargets
 import com.lighthop.app.core.engine.ClickRequest
 import com.lighthop.app.core.engine.ClickResult
 import com.lighthop.app.core.engine.NodeClicker
 import com.lighthop.app.core.matcher.RejectReason
 import com.lighthop.app.core.model.RectI
 import com.lighthop.app.core.scan.NodeProjector
+import com.lighthop.app.data.AndroidAppInfoProvider
 
 /**
- * Debug-only guarded node click. Lives in the debug source set so release builds contain no
- * `performAction` call site and no click path at all.
+ * Guarded node click. Available in the product build so confirmed targets can execute, but it
+ * only acts on a request that already passed policy verification and identity binding.
  *
  * Contract:
  * - synchronous on the engine (main) thread; invoked only after the engine claimed the single
  *   attempt of a session;
- * - re-reads the active window and re-verifies package identity, keyguard, window id, window
- *   bounds and the exact four-field match of the target node;
+ * - re-checks installed identity (version code + signature hash), keyguard, active window,
+ *   package, window id, window bounds and the exact four-field match of the target node;
  * - invokes `performAction(ACTION_CLICK)` at most once and never retries;
  * - never reads text, contentDescription, hint or any other node attribute; never uses
  *   coordinates, gestures or parent containers.
  */
-internal class AndroidNodeClicker(private val service: LightHopAccessibilityService) : NodeClicker {
+internal class AndroidNodeClicker(
+    private val service: LightHopAccessibilityService,
+    private val appInfo: AndroidAppInfoProvider = AndroidAppInfoProvider(service)
+) : NodeClicker {
 
     override fun click(request: ClickRequest): ClickResult {
-        // The ambiguity fixture is recognition-only, even if a button disappears.
-        if (request.activity != "${DebugTargets.TEST_PACKAGE}.SplashActivity" ||
-            request.viewId != "${DebugTargets.TEST_PACKAGE}:id/skip_btn" ||
-            request.className != "android.widget.Button"
-        ) return ClickResult.NotActionable(RejectReason.NOT_SPLASH_PAGE)
-        if (!DebugTargets.isVerifiedTarget(service, request.packageName)) {
+        val expected = request.expectedIdentity
+            ?: return ClickResult.NotActionable(RejectReason.PACKAGE_NOT_ALLOWED)
+        if (!appInfo.matches(request.packageName, expected)) {
             return ClickResult.NotActionable(RejectReason.PACKAGE_NOT_ALLOWED)
         }
         if (service.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) {
@@ -56,14 +56,17 @@ internal class AndroidNodeClicker(private val service: LightHopAccessibilityServ
                 is LocateResult.Found -> located.node
                 is LocateResult.Failed -> return ClickResult.NotActionable(located.reason)
             }
-            // The walk may span multiple binder calls. Recheck the live window,
-            // lock state, session and selected rule deadline at the action boundary.
+            // The walk may span multiple binder calls. Recheck the live window, lock state,
+            // identity, session and selected rule deadline at the action boundary.
             val latest = service.rootInActiveWindow
             if (latest == null || latest.windowId.toLong() != request.windowId ||
                 latest.packageName?.toString() != request.packageName ||
                 nodeBounds(latest) != windowBounds ||
                 service.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false
             ) return ClickResult.NotActionable(RejectReason.STALE_WINDOW)
+            if (!appInfo.matches(request.packageName, expected)) {
+                return ClickResult.NotActionable(RejectReason.PACKAGE_NOT_ALLOWED)
+            }
             if (!service.ownsSession(request.sessionId, request.policyVersion)) {
                 return ClickResult.NotActionable(RejectReason.POLICY_CHANGED)
             }
@@ -92,8 +95,8 @@ internal class AndroidNodeClicker(private val service: LightHopAccessibilityServ
      */
     private fun locate(root: AccessibilityNodeInfo, request: ClickRequest, windowBounds: RectI): LocateResult {
         var match: AccessibilityNodeInfo? = null
-        var splashMarkers = 0
-        val markerId = "${DebugTargets.TEST_PACKAGE}:id/splash_ticker"
+        var markerCount = 0
+        val marker = request.marker
         var complete = true
         var visited = 0
         var remainingLookups = NodeProjector.DEFAULT_MAX_NODES - 1
@@ -107,8 +110,8 @@ internal class AndroidNodeClicker(private val service: LightHopAccessibilityServ
             val (node, depth) = stack.removeLast()
             visited += 1
             val id = node.viewIdResourceName
-            if (id == markerId && node.className?.toString() == "android.widget.TextView") {
-                splashMarkers++
+            if (marker != null && id == marker.viewId && node.className?.toString() == marker.className) {
+                markerCount++
             }
             if (id == request.viewId) {
                 // Never use location or clickability to disambiguate duplicated IDs.
@@ -135,7 +138,7 @@ internal class AndroidNodeClicker(private val service: LightHopAccessibilityServ
             }
         }
         if (!complete) return LocateResult.Failed(RejectReason.INCOMPLETE_SCAN)
-        if (splashMarkers != 1) return LocateResult.Failed(RejectReason.NOT_SPLASH_PAGE)
+        if (marker != null && markerCount != 1) return LocateResult.Failed(RejectReason.NOT_SPLASH_PAGE)
         val found = match ?: return LocateResult.Failed(RejectReason.STALE_WINDOW)
         if (found.className?.toString() != request.className || !found.isClickable ||
             nodeBounds(found) != request.bounds

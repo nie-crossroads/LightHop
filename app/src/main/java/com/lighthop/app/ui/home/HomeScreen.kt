@@ -1,359 +1,451 @@
 package com.lighthop.app.ui.home
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.lighthop.app.ui.guide.openAccessibilitySettings
+import com.lighthop.app.core.stats.StatsMath
+import com.lighthop.app.data.local.SkipRecordEntity
+import com.lighthop.app.data.repository.RuntimeSnapshot
+import com.lighthop.app.ui.AppViewModel
+import com.lighthop.app.ui.ServiceUi
+import com.lighthop.app.ui.StatsUi
+import com.lighthop.app.ui.components.EmptyState
+import com.lighthop.app.ui.components.LhListCard
+import com.lighthop.app.ui.components.LhSwitch
+import com.lighthop.app.ui.components.MeadowArt
+import com.lighthop.app.ui.components.MonogramTile
+import com.lighthop.app.ui.components.RecordNotice
+import com.lighthop.app.ui.components.RowDivider
+import com.lighthop.app.ui.components.SectionHeader
+import com.lighthop.app.ui.components.TextAction
+import com.lighthop.app.ui.debug.DebugProbePanel
+import com.lighthop.app.ui.recordTimeText
+import com.lighthop.app.ui.components.RabbitMark
 import com.lighthop.app.ui.theme.LightHopPalette
 
 @Composable
 fun HomeRoute(
+    vm: AppViewModel,
     onOpenGuide: () -> Unit,
-    viewModel: HomeViewModel = viewModel()
+    onOpenSettings: () -> Unit,
+    onOpenApps: () -> Unit,
+    onOpenStats: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenDetail: (String) -> Unit
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshPermission()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
+    val snapshot by vm.snapshot.collectAsStateWithLifecycle()
+    val service by vm.serviceUi.collectAsStateWithLifecycle()
+    val stats by vm.statsUi.collectAsStateWithLifecycle()
+    val probe by vm.probe.collectAsStateWithLifecycle()
+
     HomeScreen(
-        state = state,
+        snapshot = snapshot,
+        service = service,
+        stats = stats,
+        probe = probe,
+        onSetMaster = vm::setMaster,
         onOpenGuide = onOpenGuide,
-        onRefresh = viewModel::refreshPermission
+        onOpenSettings = onOpenSettings,
+        onOpenApps = onOpenApps,
+        onOpenStats = onOpenStats,
+        onOpenHistory = onOpenHistory,
+        onOpenDetail = onOpenDetail
     )
 }
 
 @Composable
 fun HomeScreen(
-    state: HomeUiState,
+    snapshot: RuntimeSnapshot,
+    service: ServiceUi,
+    stats: StatsUi,
+    probe: com.lighthop.app.core.diagnostics.ProbeState,
+    onSetMaster: (Boolean) -> Unit,
     onOpenGuide: () -> Unit,
-    onRefresh: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenApps: () -> Unit,
+    onOpenStats: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenDetail: (String) -> Unit
 ) {
-    val context = LocalContext.current
-    var guideDismissed by rememberSaveable { mutableStateOf(false) }
-    var settingsError by rememberSaveable { mutableStateOf(false) }
+    val connected = service.connected
+    val master = snapshot.masterEnabled
+    val running = master && connected
+    val coverage = snapshot.coverage
+    val recording = snapshot.recordingEnabled
+
+    val nowMs = System.currentTimeMillis()
+    val today = StatsMath.today(nowMs = nowMs)
+    val dailyByDay = stats.daily.groupBy({ it.localDay }) { it.count }.mapValues { it.value.sum() }
+    val todayCount = dailyByDay[today] ?: 0
+    val totalCount = StatsMath.lifetimeTotal(stats.olderTotal, stats.daily.map { it.localDay to it.count })
+    val recent = stats.records.take(StatsMath.RECENT_LIMIT)
+    val hasAnyRecord = stats.records.isNotEmpty() || stats.daily.isNotEmpty() || stats.olderTotal > 0L
+    val showOnboarding = !snapshot.guideSeen && (!connected || coverage == 0)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(LightHopPalette.Background)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
+            .statusBarsPadding()
     ) {
-        Spacer(Modifier.height(18.dp))
-        BrandHeader()
-        Spacer(Modifier.height(22.dp))
-
-        StatusCard(
-            state = state,
-            guideDismissed = guideDismissed,
-            onOpenGuide = {
-                settingsError = false
-                onOpenGuide()
-            },
-            onDismissGuide = { guideDismissed = true },
-            onOpenSettings = {
-                settingsError = !openAccessibilitySettings(context)
-            },
-            onRefresh = onRefresh
-        )
-
-        if (settingsError) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "无法直接打开系统设置，请手动进入：系统设置 → 无障碍 → 已下载的应用 → 轻跃。",
-                color = LightHopPalette.AccentText,
-                fontSize = 13.sp,
-                lineHeight = 19.sp
-            )
-        }
-
-        Spacer(Modifier.height(16.dp))
-        CapabilityCard(state.status)
-
-        // Debug-only panel: in release builds this composable renders nothing.
-        com.lighthop.app.ui.debug.DebugProbePanel(state.probe)
-
-        Spacer(Modifier.height(28.dp))
-    }
-}
-
-@Composable
-private fun BrandHeader() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(LightHopPalette.BrandMark),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = "跃", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column {
+            RabbitMark(34.dp)
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = "轻跃",
                 color = LightHopPalette.Text,
                 fontSize = 25.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
             )
-            Text(
-                text = "LightHop · 仅 Android · 完全离线",
-                color = LightHopPalette.Muted,
-                fontSize = 12.sp
+            IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Filled.Settings, contentDescription = "设置", tint = LightHopPalette.Text)
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+        ) {
+            Spacer(Modifier.height(4.dp))
+            HeroCard(
+                running = running,
+                connected = connected,
+                master = master,
+                coverage = coverage,
+                onToggle = { if (!connected) onOpenGuide() else onSetMaster(it) },
+                onHealthClick = {
+                    when {
+                        !connected -> onOpenGuide()
+                        running && coverage == 0 -> onOpenApps()
+                        else -> onOpenGuide()
+                    }
+                }
             )
+
+            if (showOnboarding) {
+                SectionHeader(title = "开始使用")
+                LhListCard {
+                    OnboardingRow(
+                        icon = { Icon(Icons.Filled.Shield, null, tint = LightHopPalette.AccentText) },
+                        title = "开启无障碍服务",
+                        subtitle = if (connected) "已连接" else "了解用途",
+                        onClick = onOpenGuide
+                    )
+                    RowDivider()
+                    OnboardingRow(
+                        icon = { Icon(Icons.Filled.Apps, null, tint = LightHopPalette.AccentText) },
+                        title = "选择要跳过广告的应用",
+                        subtitle = if (coverage > 0) "$coverage 款" else "去选择",
+                        onClick = onOpenApps
+                    )
+                }
+                Text(
+                    text = "只在你选择的应用中查找跳过按钮。可以随时暂停，关闭记录也能正常使用。",
+                    color = LightHopPalette.Muted,
+                    fontSize = 12.5.sp,
+                    lineHeight = 19.sp,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            } else {
+                if (!recording) {
+                    Spacer(Modifier.height(12.dp))
+                    RecordNotice(hasHistory = hasAnyRecord, onClick = onOpenSettings)
+                }
+                Spacer(Modifier.height(12.dp))
+                if (!recording && !hasAnyRecord) {
+                    Text(
+                        text = "不记录也能自动跳过。开启记录后，只统计之后确认成功的跳过。",
+                        color = LightHopPalette.Muted,
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp
+                    )
+                } else {
+                    MetricsCard(
+                        todayCount = todayCount,
+                        totalCount = totalCount,
+                        onClick = onOpenStats
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            SectionHeader(
+                title = "最近跳过",
+                trailing = { TextAction(text = "全部记录", onClick = onOpenHistory) }
+            )
+            if (recent.isEmpty()) {
+                EmptyState(text = "暂无跳过记录")
+            } else {
+                LhListCard {
+                    recent.forEachIndexed { index, record ->
+                        if (index > 0) RowDivider()
+                        RecentRow(
+                            record = record,
+                            name = snapshot.catalog.displayName(record.packageName),
+                            monogram = snapshot.apps[record.packageName]?.preset?.monogram
+                                ?: snapshot.catalog.app(record.packageName)?.monogram
+                                ?: record.packageName.take(1),
+                            colorHex = snapshot.apps[record.packageName]?.preset?.colorHex
+                                ?: snapshot.catalog.app(record.packageName)?.colorHex
+                                ?: "#FF9D72",
+                            timeText = recordTimeText(record.occurredAtMs, today, nowMs),
+                            onClick = { onOpenDetail(record.packageName) }
+                        )
+                    }
+                }
+            }
+
+            DebugProbePanel(probe = probe)
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
-private fun StatusCard(
-    state: HomeUiState,
-    guideDismissed: Boolean,
-    onOpenGuide: () -> Unit,
-    onDismissGuide: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onRefresh: () -> Unit
+private fun HeroCard(
+    running: Boolean,
+    connected: Boolean,
+    master: Boolean,
+    coverage: Int,
+    onToggle: (Boolean) -> Unit,
+    onHealthClick: () -> Unit
 ) {
-    val status = state.status
-    val dotColor: Color
-    val statusLabel: String
-    val title: String
-    val body: String
-    when (status) {
-        UiServiceStatus.NO_TARGETS -> {
-            dotColor = LightHopPalette.Muted
-            statusLabel = "未开放"
-            title = "暂无已验证的应用"
-            body = "此版本未启用无障碍服务，无需授权，不会识别或点击任何控件。"
-        }
-        UiServiceStatus.NEEDS_PERMISSION -> {
-            dotColor = LightHopPalette.Primary
-            statusLabel = "未授权"
-            title = "需要开启无障碍服务"
-            body = if (guideDismissed) {
-                "你暂未开启无障碍服务，轻跃不会读取任何页面。随时可以查看说明后再决定。"
-            } else {
-                "开启后，轻跃仅在受控测试应用的启动页识别「跳过」按钮。复核通过后，每次启动最多自动点击一次。数据只留在本机。"
-            }
-        }
-        UiServiceStatus.WAITING_CONNECTION -> {
-            dotColor = LightHopPalette.Primary
-            statusLabel = "已授权"
-            title = "等待服务连接"
-            body = "系统设置中已记录开启，但服务尚未真正连接。请确认「轻跃 · 开屏跳过辅助」处于开启状态；若已开启仍无响应，可重新进入系统设置确认。"
-        }
-        UiServiceStatus.RUNNING -> {
-            dotColor = LightHopPalette.Success
-            statusLabel = "已连接"
-            title = "服务运行中"
-            body = "轻跃仅在受控测试应用的启动页识别「跳过」按钮。复核通过后，每次启动最多自动点击一次。"
-        }
+    val note = when {
+        !connected -> "需要开启无障碍服务"
+        !master -> "所有应用已暂停"
+        coverage > 0 -> "已为 $coverage 款应用开启"
+        else -> "尚无生效的应用"
     }
-
-    Box(
+    val waiting = running && coverage == 0
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(21.dp))
             .background(LightHopPalette.Surface)
-            .padding(20.dp)
+            .padding(14.dp)
     ) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(text = statusLabel, color = LightHopPalette.Muted, fontSize = 13.sp)
-            }
-            Spacer(Modifier.height(10.dp))
+        MeadowArt(paused = !running)
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = title,
+                text = "自动跳过",
                 color = LightHopPalette.Text,
                 fontSize = 19.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
             )
-            Spacer(Modifier.height(8.dp))
+            LhSwitch(
+                checked = running,
+                onCheckedChange = onToggle,
+                label = "自动跳过，${if (running) "已开启" else "已关闭"}"
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = note,
+            color = LightHopPalette.Muted,
+            fontSize = 13.5.sp,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        Spacer(Modifier.height(12.dp))
+        val dotColor = when {
+            running && coverage > 0 -> LightHopPalette.Success
+            waiting || running -> LightHopPalette.Primary
+            connected -> LightHopPalette.Muted
+            else -> LightHopPalette.Primary
+        }
+        val healthText = when {
+            !connected -> "开启服务"
+            waiting -> "选择应用"
+            running -> "服务运行中"
+            else -> "已暂停"
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (running && coverage > 0) LightHopPalette.Success.copy(alpha = 0.12f) else LightHopPalette.Raised)
+                .clickable(onClick = onHealthClick)
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Spacer(Modifier.width(10.dp))
             Text(
-                text = body,
-                color = LightHopPalette.Muted,
+                text = healthText,
+                color = if (running && coverage > 0) LightHopPalette.Success else LightHopPalette.Text,
                 fontSize = 14.sp,
-                lineHeight = 21.sp
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
             )
-
-            if (status == UiServiceStatus.RUNNING) {
-                Spacer(Modifier.height(14.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(LightHopPalette.Tint)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = "当前阶段：受控执行（仅测试应用）",
-                        color = LightHopPalette.AccentText,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-            when (status) {
-                UiServiceStatus.NO_TARGETS -> PrimaryButton(text = "查看服务说明", onClick = onOpenGuide)
-                UiServiceStatus.NEEDS_PERMISSION -> {
-                    if (guideDismissed) {
-                        PrimaryButton(text = "查看服务说明", onClick = onOpenGuide)
-                        Spacer(Modifier.height(4.dp))
-                        TextButton(
-                            onClick = onRefresh,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        ) {
-                            Text("重新检查", color = LightHopPalette.AccentText, fontSize = 14.sp)
-                        }
-                    } else {
-                        PrimaryButton(text = "了解用途并开启", onClick = onOpenGuide)
-                        Spacer(Modifier.height(4.dp))
-                        TextButton(
-                            onClick = onDismissGuide,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        ) {
-                            Text("暂不开启", color = LightHopPalette.AccentText, fontSize = 14.sp)
-                        }
-                    }
-                }
-                UiServiceStatus.WAITING_CONNECTION -> {
-                    PrimaryButton(text = "重新检查", onClick = onRefresh)
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) {
-                        Text("打开系统设置", color = LightHopPalette.AccentText, fontSize = 14.sp)
-                    }
-                }
-                UiServiceStatus.RUNNING -> {
-                    PrimaryButton(text = "查看服务说明", onClick = onOpenGuide)
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) {
-                        Text("管理无障碍服务", color = LightHopPalette.AccentText, fontSize = 14.sp)
-                    }
-                }
-            }
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = LightHopPalette.Muted,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun PrimaryButton(text: String, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
+private fun OnboardingRow(
+    icon: @Composable () -> Unit,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(50.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = LightHopPalette.Primary,
-            contentColor = LightHopPalette.OnPrimary
-        )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) { icon() }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = title,
+            color = LightHopPalette.Text,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
+        Text(text = subtitle, color = LightHopPalette.Muted, fontSize = 13.sp)
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.Filled.ChevronRight,
+            contentDescription = null,
+            tint = LightHopPalette.Muted,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
 @Composable
-private fun CapabilityCard(status: UiServiceStatus) {
-    val rows = when (status) {
-        UiServiceStatus.RUNNING -> listOf(
-            "只识别指定启动页的「跳过」控件，复核通过后最多点击一次",
-            "只使用控件 ID、位置、类型、可点击状态四项信息",
-            "不读取按钮文字、页面正文或描述，不截屏"
-        )
-        else -> listOf(
-            "只读取控件 ID、位置、类型、可点击状态四项",
-            "不读取文字、描述与页面正文，不联网",
-            "所有选择与开关默认关闭，拒绝授权也可浏览说明"
-        )
+private fun MetricsCard(todayCount: Int, totalCount: Long, onClick: () -> Unit) {
+    val estimated = StatsMath.estimatedSeconds(todayCount)
+    LhListCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MetricCell(
+                value = todayCount.toString(),
+                label = "今日跳过",
+                modifier = Modifier.weight(1f)
+            )
+            if (todayCount > 0) {
+                MetricCell(
+                    value = StatsMath.durationText(estimated),
+                    label = "今日预计节省",
+                    accent = true,
+                    modifier = Modifier.weight(1.2f)
+                )
+            }
+            MetricCell(
+                value = totalCount.toString(),
+                label = "累计跳过",
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
-    Box(
+}
+
+@Composable
+private fun MetricCell(value: String, label: String, modifier: Modifier = Modifier, accent: Boolean = false) {
+    Column(modifier = modifier) {
+        Text(
+            text = value,
+            color = if (accent) LightHopPalette.AccentText else LightHopPalette.Text,
+            fontSize = if (accent) 18.sp else 24.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(text = label, color = LightHopPalette.Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun RecentRow(
+    record: SkipRecordEntity,
+    name: String,
+    monogram: String,
+    colorHex: String,
+    timeText: String,
+    onClick: () -> Unit
+) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(21.dp))
-            .background(LightHopPalette.Surface)
-            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = if (status == UiServiceStatus.RUNNING) "运行边界" else "隐私边界",
-                color = LightHopPalette.Text,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            rows.forEach { line ->
-                Row(verticalAlignment = Alignment.Top) {
-                    Text(text = "·", color = LightHopPalette.Primary, fontSize = 15.sp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = line,
-                        color = LightHopPalette.Muted,
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp,
-                        textAlign = TextAlign.Start
-                    )
-                }
-            }
-        }
+        MonogramTile(label = monogram, colorHex = colorHex, size = 36.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = name,
+            color = LightHopPalette.Text,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(text = timeText, color = LightHopPalette.Muted, fontSize = 12.5.sp)
     }
 }

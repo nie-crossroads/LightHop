@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_label">轻跃 · 开屏跳过辅助</string>
-    <string name="accessibility_service_description">系统授予的无障碍权限可能包含页面文字等信息。轻跃仅在受控测试应用的指定页面短暂检查控件 ID、位置、类型和可点击状态，复核通过后最多调用一次控件点击，并在 1 秒内观察是否进入已知内容页。不读取文字或描述，不截屏，不联网，不保存页面内容。可随时关闭。</string>
+    <string name="accessibility_service_description">系统授予的无障碍权限可能包含页面文字等信息。调试版可对受控测试应用和你在轻跃中选择的应用，在其指定启动页短暂检查控件 ID、位置、类型和可点击状态，复核通过后最多调用一次控件点击。不读取文字或描述，不截屏，不联网，不保存页面内容。可随时关闭。</string>
 </resources>

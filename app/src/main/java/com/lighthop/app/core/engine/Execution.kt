@@ -1,6 +1,8 @@
 package com.lighthop.app.core.engine
 
+import com.lighthop.app.core.matcher.PageMarker
 import com.lighthop.app.core.matcher.RejectReason
+import com.lighthop.app.core.model.AppIdentity
 import com.lighthop.app.core.model.RectI
 
 /**
@@ -19,7 +21,10 @@ data class ClickRequest(
     val viewId: String,
     val className: String,
     val bounds: RectI,
-    val windowBounds: RectI
+    val windowBounds: RectI,
+    /** Installed identity captured when the policy was verified; re-checked at the click point. */
+    val expectedIdentity: AppIdentity? = null,
+    val marker: PageMarker? = null
 )
 
 /** Result of the one synchronous guarded click attempt. */

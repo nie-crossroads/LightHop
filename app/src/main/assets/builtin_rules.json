@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "apps": [
+    {
+      "id": "baidu",
+      "name": "百度",
+      "packageName": "com.baidu.searchbox",
+      "monogram": "百",
+      "color": "#3264FA"
+    },
+    {
+      "id": "bilibili",
+      "name": "哔哩哔哩",
+      "packageName": "tv.danmaku.bili",
+      "monogram": "哔",
+      "color": "#FA739E"
+    },
+    {
+      "id": "tieba",
+      "name": "百度贴吧",
+      "packageName": "com.baidu.tieba",
+      "monogram": "贴",
+      "color": "#187AF6"
+    }
+  ],
+  "rules": []
+}

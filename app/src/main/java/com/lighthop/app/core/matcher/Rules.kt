@@ -12,6 +12,9 @@ enum class RuleSource {
     val priority: Int get() = ordinal
 }
 
+/** Splash-page evidence: a unique node that must exist on the authorised splash page. */
+data class PageMarker(val viewId: String, val className: String)
+
 /**
  * Normalized, already validated rule used by the pure matcher.
  * [activity] is the fully resolved class name.
@@ -25,7 +28,8 @@ data class CompiledRule(
     val regions: Set<Region>,
     val timeoutMs: Int,
     val source: RuleSource,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val marker: PageMarker? = null
 )
 
 val ALLOWED_TIMEOUTS_MS: Set<Int> = setOf(3000, 5000, 8000)

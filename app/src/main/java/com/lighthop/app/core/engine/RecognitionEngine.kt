@@ -7,6 +7,7 @@ import com.lighthop.app.core.matcher.MatchInput
 import com.lighthop.app.core.matcher.RejectReason
 import com.lighthop.app.core.matcher.RuleMatcher
 import com.lighthop.app.core.matcher.resolveActivityName
+import com.lighthop.app.core.model.AppIdentity
 import com.lighthop.app.core.model.NodeSnapshot
 import com.lighthop.app.core.model.RectI
 import com.lighthop.app.core.scan.NodeScanner
@@ -27,7 +28,9 @@ data class RecognitionPolicy(
     val version: Long,
     val allowedPackages: Set<String>,
     val rules: List<CompiledRule>,
-    val confirmedContentActivities: Map<String, String> = emptyMap()
+    val confirmedContentActivities: Map<String, String> = emptyMap(),
+    /** Installed identity each allowed package was verified against when the policy was built. */
+    val verifiedApps: Map<String, AppIdentity> = emptyMap()
 )
 
 data class RecognitionConfig(
@@ -160,6 +163,7 @@ class RecognitionEngine(
         val windowId: Long,
         val startedAtMs: Long,
         val maxTimeoutMs: Int,
+        val expectedIdentity: AppIdentity?,
         val rules: List<CompiledRule>
     ) {
         var scans: Int = 0
@@ -210,7 +214,8 @@ class RecognitionEngine(
         policy = newPolicy?.copy(
             allowedPackages = newPolicy.allowedPackages.toSet(),
             rules = newPolicy.rules.map { it.copy(regions = it.regions.toSet()) },
-            confirmedContentActivities = newPolicy.confirmedContentActivities.toMap()
+            confirmedContentActivities = newPolicy.confirmedContentActivities.toMap(),
+            verifiedApps = newPolicy.verifiedApps.toMap()
         )
         policyVersion = newPolicy?.version
     }
@@ -297,6 +302,7 @@ class RecognitionEngine(
             windowId = windowId,
             startedAtMs = now - eventAgeMs,
             maxTimeoutMs = maxTimeoutMs,
+            expectedIdentity = currentPolicy.verifiedApps[packageName],
             rules = pageRules
         )
         session = created
@@ -537,7 +543,9 @@ class RecognitionEngine(
             viewId = claimDecision.locator.viewId,
             className = claimDecision.locator.className,
             bounds = claimDecision.locator.bounds,
-            windowBounds = windowBounds
+            windowBounds = windowBounds,
+            expectedIdentity = active.expectedIdentity,
+            marker = rule.marker
         )
         val result = try {
             clicker.click(request)
@@ -671,7 +679,7 @@ class RecognitionEngine(
     }
 
     private fun scan(active: Session): ScanOutcome = try {
-        scanner.scan(active.packageName, active.windowId)
+        scanner.scan(active.packageName, active.windowId, active.expectedIdentity)
     } catch (_: Exception) {
         ScanOutcome(nodes = emptyList(), complete = false, failed = true)
     }

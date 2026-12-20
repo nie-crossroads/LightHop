@@ -1,5 +1,6 @@
 package com.lighthop.app.core.scan
 
+import com.lighthop.app.core.model.AppIdentity
 import com.lighthop.app.core.model.NodeSnapshot
 import com.lighthop.app.core.model.RectI
 
@@ -13,5 +14,5 @@ data class ScanOutcome(
 
 /** Reads the current active window at scan time. Implementations must not cache nodes. */
 fun interface NodeScanner {
-    fun scan(packageName: String, windowId: Long): ScanOutcome
+    fun scan(packageName: String, windowId: Long, expectedIdentity: AppIdentity?): ScanOutcome
 }

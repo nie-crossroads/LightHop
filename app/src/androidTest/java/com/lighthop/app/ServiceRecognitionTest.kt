@@ -16,7 +16,9 @@ import com.lighthop.app.core.diagnostics.RecognitionProbe
 import com.lighthop.app.core.matcher.RejectReason
 import com.lighthop.app.core.model.Region
 import com.lighthop.app.debug.RecognitionTestHooks
+import com.lighthop.app.debug.TestGraph
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -63,6 +65,17 @@ class ServiceRecognitionTest {
                 DeviceTestSupport.restoreAccessibilitySettings(services)
             }
         }
+
+        @JvmStatic
+        @AfterClass
+        fun restoreAppDefaults() {
+            val graph = TestGraph.of(InstrumentationRegistry.getInstrumentation().targetContext)
+            runBlocking {
+                graph.settings().setMasterEnabled(false)
+                graph.settings().setRecordingEnabled(false)
+                graph.config().setAppEnabled(DebugTargets.TEST_PACKAGE, false)
+            }
+        }
     }
 
     @Before
@@ -85,6 +98,27 @@ class ServiceRecognitionTest {
             }
         }
         SystemClock.sleep(300)
+        // P3: the service consumes the repository-driven policy. Select the verified
+        // controlled test app, keep recording off and enable the master switch for this suite.
+        val graph = TestGraph.of(instrumentation.targetContext)
+        runBlocking {
+            graph.settings().setRecordingEnabled(false)
+            graph.config().setAppEnabled(targetPackage, true)
+            graph.settings().setMasterEnabled(true)
+        }
+        graph.runtime().refreshInstalled()
+        val ready = DeviceTestSupport.waitUntil(6000) {
+            val snap = graph.runtime().snapshot.value
+            snap.loaded && snap.masterEnabled && targetPackage in snap.policy.allowedPackages &&
+                TestGraph.enginePolicyVersion() == snap.policy.version
+        }
+        if (!ready) {
+            fail(
+                "runtime policy not applied; allowed=${graph.runtime().snapshot.value.policy.allowedPackages}, " +
+                    "engineVersion=${TestGraph.enginePolicyVersion()}"
+            )
+        }
+        SystemClock.sleep(150)
         instrumentation.runOnMainSync { RecognitionTestHooks.resetSessionAndProbe() }
     }
 
@@ -459,7 +493,7 @@ class ServiceRecognitionTest {
     private fun checkCancellation(reason: RejectReason) {
         val inbox = TokenInbox(instrumentation.targetContext, "$targetPackage.SPLASH_CHECK")
         val token = SystemClock.elapsedRealtimeNanos()
-        val policy = DebugTargets.buildPolicy()
+        val policy = DebugTargets.buildPolicy(instrumentation.targetContext)
         try {
             launchTestApp(target = "CANCEL", clickableAfterMs = 3000, splashCheck = token)
             awaitProbe { it.lastScanReason == RejectReason.NOT_CLICKABLE }
@@ -481,12 +515,12 @@ class ServiceRecognitionTest {
             assertEquals(0, state.actionsConfirmed)
         } finally {
             inbox.close()
-            instrumentation.runOnMainSync { ServiceHandle.active?.engineForTests()?.updatePolicy(policy) }
+            restoreRuntimePolicy()
         }
     }
 
     private fun withRegions(vararg regions: Region, check: () -> Unit) {
-        val policy = DebugTargets.buildPolicy()
+        val policy = DebugTargets.buildPolicy(instrumentation.targetContext)
         val scoped = policy.copy(
             version = policy.version + 1,
             rules = policy.rules.map { it.copy(regions = regions.toSet()) }
@@ -497,7 +531,41 @@ class ServiceRecognitionTest {
         try {
             check()
         } finally {
-            instrumentation.runOnMainSync { ServiceHandle.active?.engineForTests()?.updatePolicy(policy) }
+            restoreRuntimePolicy()
+        }
+    }
+
+    /**
+     * Puts the live engine back on the repository-driven policy. The static debug policy has a
+     * fixed version number, so restoring it directly would leave the engine behind the runtime
+     * snapshot and the service would not push the same snapshot again.
+     */
+    private fun restoreRuntimePolicy() {
+        val graph = TestGraph.of(instrumentation.targetContext)
+        val runtimePolicy = graph.runtime().snapshot.value.policy
+        instrumentation.runOnMainSync {
+            ServiceHandle.active?.engineForTests()?.updatePolicy(runtimePolicy)
+        }
+    }
+
+    @Test
+    fun staleInstalledIdentity_stopsBeforeProjectingTheWindow() {
+        val policy = DebugTargets.buildPolicy(instrumentation.targetContext)
+        val current = policy.verifiedApps.getValue(targetPackage)
+        val stale = policy.copy(
+            version = policy.version + 1,
+            verifiedApps = mapOf(targetPackage to current.copy(versionCode = current.versionCode + 1))
+        )
+        instrumentation.runOnMainSync {
+            checkNotNull(ServiceHandle.active?.engineForTests()).updatePolicy(stale)
+        }
+        try {
+            launchNoClickSplash(expected = { it.lastScanReason == RejectReason.STALE_WINDOW })
+            val state = RecognitionProbe.state.value
+            assertEquals(0, state.lastNodeCount)
+            assertEquals(0, state.verifications)
+        } finally {
+            restoreRuntimePolicy()
         }
     }
 

@@ -29,6 +29,7 @@ import com.lighthop.app.ui.theme.LightHopPalette
  */
 @Composable
 fun DebugProbePanel(probe: ProbeState) {
+    Spacer(Modifier.height(16.dp))
     Box(
         modifier = Modifier
             .fillMaxWidth()

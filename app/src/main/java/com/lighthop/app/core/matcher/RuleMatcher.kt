@@ -87,6 +87,13 @@ object DefaultRuleMatcher : RuleMatcher {
         if (!input.scanComplete) return Decision.Skip(RejectReason.INCOMPLETE_SCAN)
         if (!input.windowBounds.isValid) return Decision.Skip(RejectReason.INVALID_BOUNDS)
 
+        // Splash-page evidence: an authorised page marker must be present exactly once.
+        val markers = activeRules.mapNotNull { it.marker }.distinct()
+        for (marker in markers) {
+            val count = input.nodes.count { it.viewId == marker.viewId && it.className == marker.className }
+            if (count != 1) return Decision.Skip(RejectReason.NOT_SPLASH_PAGE)
+        }
+
         // Each visited node produces a fresh snapshot. Identical fields or overlapping
         // rectangles do not prove identity. Only repeated references can be merged.
         val exactMatches = mutableListOf<Pair<CompiledRule, NodeSnapshot>>()

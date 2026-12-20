@@ -8,6 +8,7 @@ import com.lighthop.app.core.model.ControlType
 import com.lighthop.app.core.model.NodeSnapshot
 import com.lighthop.app.core.model.RectI
 import com.lighthop.app.core.model.Region
+import com.lighthop.app.core.model.AppIdentity
 import com.lighthop.app.core.scan.NodeScanner
 import com.lighthop.app.core.scan.ScanOutcome
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -81,7 +82,7 @@ class RecognitionEngineTest {
         var defaultOutcome: () -> ScanOutcome = { opponentNoMatch() }
         val queue = ArrayDeque<() -> ScanOutcome>()
 
-        override fun scan(packageName: String, windowId: Long): ScanOutcome {
+        override fun scan(packageName: String, windowId: Long, expectedIdentity: AppIdentity?): ScanOutcome {
             calls++
             requestedPackages += packageName
             val next = if (queue.isNotEmpty()) queue.removeFirst() else defaultOutcome

@@ -11,6 +11,7 @@ object LightHopPalette {
     val Surface = Color(0xFF1C1E26)
     val Raised = Color(0xFF272A34)
     val Rule = Color(0xFF30333E)
+    val Outline = Color(0xFF666B7C)
     val Primary = Color(0xFFFF814E)
     val PrimaryTrack = Color(0xFFFF733A)
     val OnPrimary = Color(0xFF281208)

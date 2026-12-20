@@ -60,6 +60,10 @@ object RecognitionProbe {
         }
     }
 
+    fun onPolicyApplied(policyVersion: Long) {
+        _state.update { it.copy(lastPolicyVersion = policyVersion) }
+    }
+
     fun onServiceDisconnected() {
         _state.update { it.copy(serviceDisconnects = it.serviceDisconnects + 1) }
     }

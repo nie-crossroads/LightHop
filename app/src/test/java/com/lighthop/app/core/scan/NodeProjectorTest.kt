@@ -154,13 +154,14 @@ class NodeProjectorTest {
         val dir = File("src/main/java/com/lighthop/app/core/accessibility")
         assertTrue("expected accessibility sources at ${dir.absolutePath}", dir.isDirectory)
         val forbiddenTokens = listOf(
-            "performAction", // main sourceset must contain no click path at all (P2 clicker is debug-only)
             "findAccessibilityNodeInfosByText",
             "getText(",
             ".text",
             "contentDescription",
             "hintText",
-            "getBoundsInScreen(" // only allowed through the adapter projection
+            "dispatchGesture",
+            "GestureDescription",
+            "performGlobalAction"
         )
         dir.listFiles { file -> file.extension == "kt" }.orEmpty().forEach { file ->
             val codeOnly = file.readLines()
@@ -168,19 +169,26 @@ class NodeProjectorTest {
                 .filterNot { it.startsWith("*") || it.startsWith("//") || it.startsWith("/*") }
                 .joinToString("\n")
             forbiddenTokens.forEach { token ->
-                if (token == "getBoundsInScreen(" && file.name == "AndroidNodeScanner.kt") return@forEach
                 assertFalse(
                     "${file.name} must not reference forbidden token '$token'",
                     codeOnly.contains(token)
                 )
             }
+            // Only the single guarded clicker may call performAction, and exactly once.
+            if (file.name == "AndroidNodeClicker.kt") {
+                assertEquals(1, Regex("performAction\\s*\\(").findAll(codeOnly).count())
+                assertTrue(codeOnly.contains("performAction(AccessibilityNodeInfo.ACTION_CLICK)"))
+            } else {
+                assertFalse("${file.name} must not contain a click call", codeOnly.contains("performAction"))
+                assertFalse("${file.name} must not contain a gesture call", codeOnly.contains("performAction"))
+            }
         }
     }
 
     @Test
-    fun debugClicker_isTheOnlyClickCallSite_andReadsOnlyFourFields() {
-        val file = File("src/debug/java/com/lighthop/app/core/accessibility/AndroidNodeClicker.kt")
-        assertTrue("expected debug clicker at ${file.absolutePath}", file.isFile)
+    fun clicker_isTheOnlyClickCallSite_andReadsOnlyFourFields() {
+        val file = File("src/main/java/com/lighthop/app/core/accessibility/AndroidNodeClicker.kt")
+        assertTrue("expected guarded clicker at ${file.absolutePath}", file.isFile)
         val codeOnly = file.readLines()
             .map { it.trim() }
             .filterNot { it.startsWith("*") || it.startsWith("//") || it.startsWith("/*") }
@@ -198,13 +206,13 @@ class NodeProjectorTest {
             "GestureDescription",
             "performGlobalAction"
         ).forEach { token ->
-            assertFalse("debug clicker must not reference '$token'", codeOnly.contains(token))
+            assertFalse("clicker must not reference '$token'", codeOnly.contains(token))
         }
         // The clicker resolves the node using only the four allowed node fields.
         listOf(
             "viewIdResourceName", "getBoundsInScreen", "className", "isClickable"
         ).forEach { token ->
-            assertTrue("debug clicker must use allowed field '$token'", codeOnly.contains(token))
+            assertTrue("clicker must use allowed field '$token'", codeOnly.contains(token))
         }
     }
 
