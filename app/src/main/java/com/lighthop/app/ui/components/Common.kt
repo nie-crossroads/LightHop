@@ -38,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -202,8 +201,9 @@ fun TextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 }
 
 @Composable
-fun LhSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, label: String? = null) {
+fun LhSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, label: String? = null, enabled: Boolean = true) {
     Switch(
+        enabled = enabled,
         checked = checked,
         onCheckedChange = onCheckedChange,
         modifier = Modifier
@@ -364,69 +364,5 @@ fun ConfirmDialog(
         }
         Spacer(Modifier.height(10.dp))
         SecondaryButton(text = dismissText, onClick = onDismiss)
-    }
-}
-
-@Composable
-fun MessageDialog(
-    title: String,
-    body: @Composable ColumnScope.() -> Unit,
-    onDismiss: () -> Unit,
-    confirmText: String = "知道了",
-    onConfirm: (() -> Unit)? = null
-) {
-    LhDialog(onDismiss = onDismiss) {
-        DialogTitle(title)
-        body()
-        Spacer(Modifier.height(12.dp))
-        SecondaryButton(text = confirmText, onClick = onConfirm ?: onDismiss)
-    }
-}
-
-@Composable
-fun FieldLabel(text: String) {
-    Text(
-        text = text,
-        color = LightHopPalette.Muted,
-        fontSize = 13.sp,
-        modifier = Modifier.padding(bottom = 6.dp)
-    )
-}
-
-@Composable
-fun LhField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    placeholder: String = "",
-    enabled: Boolean = true,
-    singleLine: Boolean = true,
-    testTag: String? = null
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(LightHopPalette.Background)
-            .border(1.dp, LightHopPalette.Rule, RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            enabled = enabled,
-            singleLine = singleLine,
-            textStyle = TextStyle(color = if (enabled) LightHopPalette.Text else LightHopPalette.Muted, fontSize = 14.sp),
-            cursorBrush = SolidColor(LightHopPalette.Primary),
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
-            decorationBox = { inner ->
-                if (value.isEmpty() && placeholder.isNotEmpty()) {
-                    Text(text = placeholder, color = LightHopPalette.Muted.copy(alpha = 0.7f), fontSize = 14.sp)
-                }
-                inner()
-            }
-        )
     }
 }

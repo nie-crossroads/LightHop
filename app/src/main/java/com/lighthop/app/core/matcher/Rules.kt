@@ -5,8 +5,7 @@ import com.lighthop.app.core.model.Region
 
 enum class RuleSource {
     BUILTIN,
-    CUSTOM,
-    CONFIRMED_GENERIC;
+    AUTOMATIC;
 
     /** Built-in rules take precedence when several rules point at the same node. */
     val priority: Int get() = ordinal
@@ -29,7 +28,8 @@ data class CompiledRule(
     val timeoutMs: Int,
     val source: RuleSource,
     val enabled: Boolean = true,
-    val marker: PageMarker? = null
+    val marker: PageMarker? = null,
+    val byLabel: Boolean = false
 )
 
 val ALLOWED_TIMEOUTS_MS: Set<Int> = setOf(3000, 5000, 8000)

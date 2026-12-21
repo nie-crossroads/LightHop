@@ -1,14 +1,15 @@
 package com.lighthop.app.core.model
 
 /**
- * The only four facts projected from an accessibility node.
+ * Four structural fields plus a transient boolean for the automatic button match.
  * No text, content description, hint, input value or other attribute is part of this model.
  */
 data class NodeSnapshot(
     val viewId: String?,
     val bounds: RectI,
     val className: String?,
-    val clickable: Boolean
+    val clickable: Boolean,
+    val skipLabel: Boolean = false
 ) {
     fun normalizedCenter(window: RectI): Pair<Double, Double>? {
         if (!window.isValid) return null
@@ -16,11 +17,15 @@ data class NodeSnapshot(
     }
 }
 
-/** Control types allowed by rule protocol v1. Custom/self-drawn views are intentionally excluded. */
+/** Layouts are only eligible for strict composite label matching, never ID-based rules. */
 enum class ControlType(val className: String) {
     BUTTON("android.widget.Button"),
     IMAGE_BUTTON("android.widget.ImageButton"),
-    TEXT_VIEW("android.widget.TextView")
+    TEXT_VIEW("android.widget.TextView"),
+    FRAME("android.widget.FrameLayout"),
+    LINEAR("android.widget.LinearLayout"),
+    RELATIVE("android.widget.RelativeLayout"),
+    GROUP("android.view.ViewGroup")
 }
 
 /** Normalized button regions. Coordinates are relative to the current app window (0..1). */

@@ -170,28 +170,12 @@ class RuleMatcherTest {
     @Test
     fun t04_twoRulesSameNode_mergeIntoOneCandidateWithBuiltinPriority() {
         val rules = listOf(
-            rule(id = "custom_rule", source = RuleSource.CUSTOM, regions = setOf(Region.TOP_RIGHT)),
+            rule(id = "second_rule", source = RuleSource.BUILTIN, regions = setOf(Region.TOP_RIGHT)),
             rule(id = "builtin_rule", source = RuleSource.BUILTIN, regions = setOf(Region.ANY))
         )
         val decision = DefaultRuleMatcher.decide(input(listOf(nodeAt("TOP_RIGHT"))), rules)
         assertCandidate(decision, "builtin_rule", "TOP_RIGHT")
     }
-
-    @Test
-    fun t04_twoRulesSameNode_priorityOrderBuiltinCustomGeneric() {
-        val rules = listOf(
-            rule(id = "generic_rule", source = RuleSource.CONFIRMED_GENERIC),
-            rule(id = "custom_rule", source = RuleSource.CUSTOM),
-            rule(id = "builtin_rule", source = RuleSource.BUILTIN)
-        )
-        assertCandidate(DefaultRuleMatcher.decide(input(listOf(nodeAt("LEFT_LOW"))), rules), "builtin_rule", "LEFT_LOW")
-        val withoutBuiltin = rules.filter { it.id != "builtin_rule" }
-        assertCandidate(DefaultRuleMatcher.decide(input(listOf(nodeAt("LEFT_LOW"))), withoutBuiltin), "custom_rule", "LEFT_LOW")
-        val onlyGeneric = rules.filter { it.id == "generic_rule" }
-        assertCandidate(DefaultRuleMatcher.decide(input(listOf(nodeAt("LEFT_LOW"))), onlyGeneric), "generic_rule", "LEFT_LOW")
-    }
-
-    // ---- T05: invalid targets are abandoned, never handled with gestures ----
 
     @Test
     fun t05_notClickable_isRejected() {
@@ -355,10 +339,10 @@ class RuleMatcherTest {
     }
 
     @Test
-    fun t36_builtinAndCustomPointingAtDifferentTargets_conflict() {
+    fun t36_distinctRulesPointingAtDifferentTargets_conflict() {
         val rules = listOf(
             rule(id = "builtin_rule", viewId = skipId, source = RuleSource.BUILTIN),
-            rule(id = "custom_rule", viewId = "$pkg:id/second_skip", source = RuleSource.CUSTOM)
+            rule(id = "second_rule", viewId = "$pkg:id/second_skip", source = RuleSource.BUILTIN)
         )
         val nodes = listOf(
             nodeAt("TOP_RIGHT"),

@@ -24,7 +24,9 @@ data class ClickRequest(
     val windowBounds: RectI,
     /** Installed identity captured when the policy was verified; re-checked at the click point. */
     val expectedIdentity: AppIdentity? = null,
-    val marker: PageMarker? = null
+    val marker: PageMarker? = null,
+    val automatic: Boolean = false,
+    val byLabel: Boolean = false
 )
 
 /** Result of the one synchronous guarded click attempt. */

@@ -37,7 +37,8 @@ object AppModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): LightHopDatabase =
-        Room.databaseBuilder(context, LightHopDatabase::class.java, LightHopDatabase.NAME).build()
+        Room.databaseBuilder(context, LightHopDatabase::class.java, LightHopDatabase.NAME)
+            .addMigrations(LightHopDatabase.MIGRATION_1_2).build()
 
     @Provides
     fun providePolicyDao(db: LightHopDatabase): AppPolicyDao = db.appPolicyDao()

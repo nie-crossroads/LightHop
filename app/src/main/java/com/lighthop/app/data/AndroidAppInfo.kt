@@ -1,6 +1,7 @@
 package com.lighthop.app.data
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -49,6 +50,24 @@ class AndroidAppInfoProvider @Inject constructor(
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** Resolve only the explicit package's desktop entry. Never enumerate other apps. */
+    fun readTarget(packageName: String): InstalledAppInfo? {
+        val info = read(packageName) ?: return null
+        val launcher = runCatching {
+            val pm = context.packageManager
+            if (packageName == context.packageName) return@runCatching null
+            // getLaunchIntentForPackage can prefer CATEGORY_INFO, which is not a desktop entry.
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName)
+            pm.queryIntentActivities(intent, 0).mapNotNull { result ->
+                val entry = result.activityInfo ?: return@mapNotNull null
+                if (entry.packageName != packageName || !entry.enabled || !entry.exported ||
+                    !entry.applicationInfo.enabled) return@mapNotNull null
+                entry.targetActivity ?: entry.name
+            }.distinct().singleOrNull()
+        }.getOrNull()
+        return info.copy(launcher = launcher)
     }
 
     fun selfSignatureHash(): String? = read(context.packageName)?.signatureHash

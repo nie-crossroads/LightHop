@@ -10,6 +10,6 @@ import com.lighthop.app.core.diagnostics.RecognitionProbe
 object RecognitionTestHooks {
     fun resetSessionAndProbe() {
         ServiceHandle.active?.engineForTests()?.resetSessionState()
-        RecognitionProbe.resetForTests()
+        RecognitionProbe.startForTests()
     }
 }

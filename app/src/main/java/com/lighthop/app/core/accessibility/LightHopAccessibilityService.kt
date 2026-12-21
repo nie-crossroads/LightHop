@@ -1,19 +1,17 @@
 package com.lighthop.app.core.accessibility
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
 import android.content.Intent
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import com.lighthop.app.core.diagnostics.RecognitionProbe
 import com.lighthop.app.core.engine.MonotonicClock
-import com.lighthop.app.core.engine.PreviewEngine
-import com.lighthop.app.core.engine.PreviewRequest
 import com.lighthop.app.core.engine.RecognitionEngine
 import com.lighthop.app.core.engine.SessionOutcome
+import com.lighthop.app.core.rules.AutomaticSkip
 import com.lighthop.app.data.repository.DiagnosticsStore
 import com.lighthop.app.data.repository.PolicyRuntime
-import com.lighthop.app.data.repository.PreviewController
-import com.lighthop.app.data.repository.PreviewState
 import com.lighthop.app.data.repository.StatsRepository
 import com.lighthop.app.di.ApplicationScope
 import dagger.hilt.android.AndroidEntryPoint
@@ -33,21 +31,18 @@ import kotlinx.coroutines.launch
  * delegated to the bounded scanner/clicker adapter, matching and session state live in pure
  * Kotlin engines, and configuration comes from the repository-driven [PolicyRuntime].
  *
- * The system-level package filter is always restricted to the currently allowed packages (and
- * an active preview target), or to this app's own package when idle, so no other app's events
+ * The system-level package filter is always restricted to the currently allowed packages, or to this app's own package when idle, so no other app's events
  * are delivered or inspected.
  */
 @AndroidEntryPoint
 class LightHopAccessibilityService : AccessibilityService() {
 
     @Inject lateinit var runtime: PolicyRuntime
-    @Inject lateinit var previewController: PreviewController
     @Inject lateinit var stats: StatsRepository
     @Inject lateinit var diagnostics: DiagnosticsStore
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
 
     private var engine: RecognitionEngine? = null
-    private var previewEngine: PreviewEngine? = null
     private var engineScope: CoroutineScope? = null
     private var collectorsJob: Job? = null
     private var watchedPackages: Set<String> = emptySet()
@@ -72,14 +67,7 @@ class LightHopAccessibilityService : AccessibilityService() {
             onVerification = { report -> RecognitionProbe.onVerification(report) },
             onOutcome = { outcome -> onEngineOutcome(outcome) }
         )
-        val createdPreview = PreviewEngine(
-            scope = scope,
-            clock = clock,
-            scanner = scanner,
-            onOutcome = { outcome -> previewController.onEngineOutcome(outcome) }
-        )
         engine = created
-        previewEngine = createdPreview
 
         val initial = runtime.snapshot.value
         created.updatePolicy(initial.policy)
@@ -100,28 +88,7 @@ class LightHopAccessibilityService : AccessibilityService() {
                         RecognitionProbe.onPolicyApplied(snap.policy.version)
                     }
                     eng.setRunning(snap.masterEnabled)
-                    updateFilter(snap.policy.allowedPackages, previewController.state.value)
-                }
-            }
-            launch {
-                previewController.state.collect { state ->
-                    val pEngine = previewEngine ?: return@collect
-                    val watching = state as? PreviewState.Waiting
-                    if (watching != null) {
-                        if (pEngine.activeRequestId != watching.requestId) {
-                            pEngine.start(
-                                PreviewRequest(
-                                    id = watching.requestId,
-                                    packageName = watching.packageName,
-                                    activity = watching.resolvedActivity,
-                                    expectedIdentity = watching.identity
-                                )
-                            )
-                        }
-                    } else if (pEngine.activeRequestId != null) {
-                        pEngine.cancel()
-                    }
-                    updateFilter(runtime.snapshot.value.policy.allowedPackages, state)
+                    updateFilter(snap.policy.allowedPackages)
                 }
             }
             launch {
@@ -160,11 +127,9 @@ class LightHopAccessibilityService : AccessibilityService() {
      * own package is listed and its events are ignored. This avoids both observing unrelated
      * apps and disabling the service between selections.
      */
-    private fun updateFilter(allowedPackages: Set<String>, previewState: PreviewState) {
+    private fun updateFilter(allowedPackages: Set<String>) {
         val next = LinkedHashSet<String>()
         next += allowedPackages
-        val waiting = previewState as? PreviewState.Waiting
-        if (waiting != null) next += waiting.packageName
         if (next.isEmpty()) next += packageName
         if (next == watchedPackages) return
         watchedPackages = next
@@ -175,10 +140,8 @@ class LightHopAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val activeEngine = engine ?: return
-        val activePreview = previewEngine ?: return
         if (event == null) {
             activeEngine.onWindowIdentityLost()
-            activePreview.onWindowIdentityLost()
             return
         }
         val type = event.eventType
@@ -192,7 +155,6 @@ class LightHopAccessibilityService : AccessibilityService() {
         if (pkg == packageName) {
             // Own app events are only the idle sentinel or the user returning to LightHop.
             activeEngine.onWindowIdentityLost()
-            activePreview.onWindowIdentityLost()
             return
         }
         RecognitionProbe.onTargetEvent()
@@ -208,15 +170,27 @@ class LightHopAccessibilityService : AccessibilityService() {
                     windowIdentity = hasWindowIdentity
                 )
                 if (!hasWindowIdentity) RecognitionProbe.onMissingWindowIdentity()
+                val page = activityClass.orEmpty()
+                val snap = runtime.snapshot.value
+                val landing = AutomaticSkip.isLanding(pkg, page)
+                val dedicated = AutomaticSkip.isAdPage(pkg, page)
+                val redirect = activeEngine.activeSessionId != null && AutomaticSkip.canRedirect(pkg, page)
+                val declared = hasWindowIdentity && snap.masterEnabled &&
+                    snap.apps[pkg]?.canDetectAutomatically == true && pkg in snap.policy.allowedPackages &&
+                    (landing || dedicated || redirect) && runCatching {
+                        val entry = packageManager.getActivityInfo(ComponentName(pkg, page), 0)
+                        entry.enabled && entry.applicationInfo.enabled && entry.packageName == pkg &&
+                            entry.name == page && entry.targetActivity == null
+                    }.getOrDefault(false)
                 val age = SystemClock.uptimeMillis() - event.eventTime
-                activeEngine.onWindowState(pkg, activityClass.orEmpty(), windowId.toLong(), age)
-                activePreview.onWindowState(pkg, activityClass.orEmpty(), windowId.toLong(), age)
+                activeEngine.onWindowState(pkg, page, windowId.toLong(), age,
+                    declaredAdPage = declared && dedicated, declaredLanding = declared && landing,
+                    declaredRedirect = declared && redirect)
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 RecognitionProbe.onTargetContentChange()
                 val windowId = event.windowId.toLong()
                 activeEngine.onContentChanged(pkg, windowId)
-                activePreview.onContentChanged(pkg, windowId)
             }
             else -> return
         }
@@ -237,13 +211,11 @@ class LightHopAccessibilityService : AccessibilityService() {
     }
 
     private fun stopEngine(interrupted: Boolean) {
-        val hadEngine = engine != null || previewEngine != null
+        val hadEngine = engine != null
         collectorsJob?.cancel()
         collectorsJob = null
         engine?.onServiceDisconnected()
-        previewEngine?.onServiceDisconnected()
         engine = null
-        previewEngine = null
         engineScope?.cancel()
         engineScope = null
         if (!hadEngine && ServiceHandle.active !== this) return
@@ -251,7 +223,6 @@ class LightHopAccessibilityService : AccessibilityService() {
         ServiceStatusStore.markDisconnected(interrupted)
         RecognitionProbe.onServiceDisconnected()
         diagnostics.clear()
-        previewController.onServiceDisconnected()
         val permissionEnabled = AccessibilityPermission.isEnabledInSettings(this)
         appScope.launch { runtime.onServiceStopped(permissionEnabled) }
     }

@@ -20,7 +20,8 @@ data class AppPolicyEntity(
     val genericConfirmed: Boolean = false,
     val confirmedVersionCode: Long? = null,
     val confirmedSignatureHash: String? = null,
-    val updatedAtMs: Long = 0L
+    val updatedAtMs: Long = 0L,
+    val automaticLauncher: String? = null
 )
 
 @Entity(tableName = "rules", indices = [Index("packageName")])
@@ -89,7 +90,7 @@ interface AppPolicyDao {
 
 @Dao
 interface RuleDao {
-    @Query("SELECT * FROM rules ORDER BY createdAtMs ASC, id ASC")
+    @Query("SELECT * FROM rules WHERE source = 'BUILTIN' ORDER BY createdAtMs ASC, id ASC")
     fun observeAll(): Flow<List<RuleEntity>>
 
     @Query("SELECT * FROM rules")
@@ -101,17 +102,8 @@ interface RuleDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(row: RuleEntity)
 
-    @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertAll(rows: List<RuleEntity>)
-
     @Update
     suspend fun update(row: RuleEntity)
-
-    @Query("UPDATE rules SET enabled = :enabled WHERE id = :id")
-    suspend fun setEnabled(id: String, enabled: Boolean): Int
-
-    @Query("DELETE FROM rules WHERE id = :id")
-    suspend fun deleteById(id: String): Int
 
     @Query("DELETE FROM rules")
     suspend fun clear()
@@ -192,7 +184,7 @@ interface StatsDao {
         OlderTotalEntity::class,
         ManualAppEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class LightHopDatabase : RoomDatabase() {
@@ -203,5 +195,11 @@ abstract class LightHopDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "lighthop.db"
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                // Existing selections never acquire automatic detection during an update.
+                db.execSQL("ALTER TABLE app_policy ADD COLUMN automaticLauncher TEXT")
+            }
+        }
     }
 }

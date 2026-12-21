@@ -6,15 +6,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.lighthop.app.config.DebugTargets
 import com.lighthop.app.core.model.ControlType
 import com.lighthop.app.core.model.Region
-import com.lighthop.app.core.matcher.RuleSource
 import com.lighthop.app.core.rules.BuiltinCatalog
-import com.lighthop.app.core.rules.RuleDraft
 import com.lighthop.app.data.SystemAppClock
 import com.lighthop.app.data.local.AppPolicyEntity
 import com.lighthop.app.data.local.LightHopDatabase
 import com.lighthop.app.data.local.RuleEntity
 import com.lighthop.app.data.repository.ConfigRepository
-import com.lighthop.app.data.repository.SaveRuleResult
 import com.lighthop.app.debug.TestGraph
 import java.util.UUID
 import kotlinx.coroutines.flow.first
@@ -51,9 +48,6 @@ class InstallMigrationTest {
             graph.settings().setRecordingEnabled(false)
             graph.config().setAppEnabled(targetPackage, false)
             graph.stats().clearAll()
-            graph.config().getStoredRules()
-                .filter { it.source == RuleSource.CUSTOM }
-                .forEach { graph.config().deleteCustomRule(it.id) }
         }
     }
 
@@ -63,9 +57,6 @@ class InstallMigrationTest {
             graph.settings().setMasterEnabled(false)
             graph.settings().setRecordingEnabled(false)
             graph.stats().clearAll()
-            graph.config().getStoredRules()
-                .filter { it.source == RuleSource.CUSTOM }
-                .forEach { graph.config().deleteCustomRule(it.id) }
         }
     }
 
@@ -78,20 +69,9 @@ class InstallMigrationTest {
         settings.setRecordingEnabled(true)
         settings.markGuideSeen()
         config.setAppEnabled(targetPackage, true)
-        val customDraft = RuleDraft(
-            id = "migration_custom",
-            packageName = targetPackage,
-            name = "迁移测试规则",
-            activity = ".SplashActivity",
-            viewId = "$targetPackage:id/skip_btn",
-            type = ControlType.BUTTON,
-            regions = setOf(Region.TOP_RIGHT),
-            timeoutMs = 5000
-        )
-        assertTrue(config.saveCustomRule(customDraft, null) is SaveRuleResult.Saved)
         assertTrue(stats.recordConfirmed("mig-session", targetPackage, "testapp_splash_skip_any", System.currentTimeMillis()))
         assertTrue(stats.records.first().isNotEmpty())
-        val builtinCount = config.getStoredRules().count { it.source == RuleSource.BUILTIN }
+        val builtinCount = config.getStoredRules().size
 
         // Restored data still carries the old generation; the no-backup marker belongs to this install.
         val newMarker = "restored-" + UUID.randomUUID()
@@ -109,8 +89,7 @@ class InstallMigrationTest {
         assertTrue(stats.dailyCounts.first().isEmpty())
         assertEquals(0L, stats.olderTotal.first()?.count ?: 0L)
         val rules = config.getStoredRules()
-        assertTrue(rules.none { it.source == RuleSource.CUSTOM })
-        assertEquals(builtinCount, rules.count { it.source == RuleSource.BUILTIN })
+        assertEquals(builtinCount, rules.size)
         assertEquals(builtinCount, rules.size)
     }
 
@@ -145,7 +124,7 @@ class InstallMigrationTest {
             policy.upsert(AppPolicyEntity(otherPackage, true))
             rules.insert(RuleEntity(
                 id = "legacy_generic", packageName = targetPackage, name = "旧通用规则",
-                source = RuleSource.CONFIRMED_GENERIC.name, enabled = true, activity = ".SplashActivity",
+                source = "CONFIRMED_GENERIC", enabled = true, activity = ".SplashActivity",
                 viewId = "$targetPackage:id/skip_btn", controlType = ControlType.BUTTON.name,
                 regions = Region.ANY.name, timeoutMs = 5000
             ))

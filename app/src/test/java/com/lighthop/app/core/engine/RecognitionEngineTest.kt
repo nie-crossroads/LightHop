@@ -1,6 +1,7 @@
 package com.lighthop.app.core.engine
 
 import com.lighthop.app.core.matcher.CompiledRule
+import com.lighthop.app.core.matcher.PageMarker
 import com.lighthop.app.core.matcher.RejectReason
 import com.lighthop.app.core.matcher.RuleSource
 import com.lighthop.app.core.matcher.resolveActivityName
@@ -9,6 +10,8 @@ import com.lighthop.app.core.model.NodeSnapshot
 import com.lighthop.app.core.model.RectI
 import com.lighthop.app.core.model.Region
 import com.lighthop.app.core.model.AppIdentity
+import com.lighthop.app.core.model.InstalledAppInfo
+import com.lighthop.app.core.rules.AutomaticSkip
 import com.lighthop.app.core.scan.NodeScanner
 import com.lighthop.app.core.scan.ScanOutcome
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -17,6 +20,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -156,6 +160,137 @@ class RecognitionEngineTest {
 
     private fun Harness.confirm(windowId: Long = 90L) {
         engine.onWindowState(pkg, content, windowId)
+    }
+
+    @Test
+    fun dedicatedAdWindowSharesLaunchBudgetAndCannotReopen() = runTest {
+        val entry = "$pkg.ui.Navigate"
+        val ad = "$pkg.ui.SplashAdActivity"
+        val h = harness(rules = AutomaticSkip.rules(InstalledAppInfo(pkg, 1, "fixture", entry)), confirmed = emptyMap())
+        h.engine.onWindowState(pkg, entry, 11L)
+        advance(100)
+        h.scanner.defaultOutcome = { outcome(skipNode("TOP_RIGHT").copy(viewId = "$pkg:id/skip_ad")) }
+        h.engine.onWindowState(pkg, ad, 12L, declaredAdPage = true)
+        advance(3200)
+        h.engine.onWindowState(pkg, ad, 13L, declaredAdPage = true)
+        assertEquals(1, h.starts.size)
+        assertEquals(3, h.scanner.calls)
+        val request = h.clicker.requests.single()
+        assertEquals(12L, request.windowId)
+        assertEquals(ad, request.activity)
+        assertEquals(5000L, request.expiresAtMs)
+    }
+
+    @Test
+    fun invisibleRouterRequiresDeclaredDedicatedAdWindow() = runTest {
+        val rules = AutomaticSkip.rules(InstalledAppInfo(pkg, 1, "fixture", "$pkg.ui.Navigate"))
+        val h = harness(rules = rules)
+        h.scanner.defaultOutcome = { outcome(skipNode("TOP_RIGHT").copy(viewId = "$pkg:id/skip_ad")) }
+        val ad = "$pkg.ui.SplashAdActivity"
+        h.engine.onWindowState(pkg, ad, 9L)
+        h.engine.onWindowState(pkg, "$pkg.MainActivity", 10L, declaredAdPage = true)
+        h.engine.onWindowState(pkg, "$pkg.LoginSplashAdActivity", 11L, declaredAdPage = true)
+        assertEquals(0, h.scanner.calls)
+        h.engine.onWindowState(pkg, ad, 12L, declaredAdPage = true)
+        assertEquals(ad, h.clicker.requests.single().activity)
+        val builtIn = harness()
+        builtIn.engine.onWindowState(pkg, ad, 12L, declaredAdPage = true)
+        assertEquals(0, builtIn.scanner.calls)
+    }
+
+    @Test fun lateButtonGetsFullVerificationBudgetAndEmptyLaunchDoesNotBlockNext() = runTest {
+        val h = harness(rules = AutomaticSkip.rules(InstalledAppInfo(pkg, 1, "fixture", splash)))
+        h.engine.onWindowState(pkg, splash, 10L)
+        advance(5100)
+        assertEquals(6, h.scanner.calls)
+        h.engine.onWindowState(pkg, splash, 11L)
+        advance(3200)
+        h.scanner.defaultOutcome = { outcome(skipNode("TOP_RIGHT").copy(viewId = null, skipLabel = true)) }
+        advance(900)
+        assertEquals(11L, h.clicker.requests.single().windowId)
+        assertEquals(10100L, h.clicker.requests.single().expiresAtMs)
+    }
+
+    @Test fun incompleteAutomaticRoundNeverClicksButFreshCompleteRoundCan() = runTest {
+        val h = harness(rules = AutomaticSkip.rules(InstalledAppInfo(pkg, 1, "fixture", splash)))
+        val button = skipNode("TOP_RIGHT").copy(viewId = null, skipLabel = true)
+        h.scanner.queue.add { outcome(button, complete = false) }
+        h.scanner.defaultOutcome = { outcome(button) }
+        h.engine.onWindowState(pkg, splash, 11L)
+        h.engine.onWindowState(pkg, "android.widget.FrameLayout", 11L)
+        h.engine.onContentChanged(pkg, 10L)
+        assertTrue(h.clicker.requests.isEmpty())
+        advance(250)
+        assertEquals(3, h.scanner.calls)
+        assertTrue(h.clicker.requests.single().byLabel)
+    }
+
+    @Test fun startupRedirectNeedsAnActiveSessionAndNeverExtendsDeadline() = runTest {
+        val rules = AutomaticSkip.rules(InstalledAppInfo(pkg, 1, "fixture", splash))
+        val page = "$pkg.ui.EntryScreen"
+        val h = harness(rules = rules, confirmed = emptyMap())
+        h.engine.onWindowState(pkg, page, 5L, declaredRedirect = true)
+        assertEquals(0, h.scanner.calls)
+        h.engine.onWindowState(pkg, splash, 6L)
+        advance(60)
+        h.scanner.defaultOutcome = { outcome(skipNode("TOP_RIGHT").copy(viewId = null, skipLabel = true)) }
+        h.engine.onWindowState(pkg, page, 7L, declaredRedirect = true)
+        assertEquals(5000L, h.clicker.requests.single().expiresAtMs)
+        assertEquals(7L, h.clicker.requests.single().windowId)
+        assertFalse(AutomaticSkip.canRedirect(pkg, "$pkg.ui.LoginActivity"))
+        assertFalse(AutomaticSkip.canRedirect(pkg, "$pkg.ui.ChatActivity"))
+        assertFalse(AutomaticSkip.canRedirect(pkg, "elsewhere.MainActivity"))
+    }
+
+    @Test fun manifestLandingAfterInvisibleRouterAllowsOneVerifiedLabel() = runTest {
+        val rules = AutomaticSkip.rules(InstalledAppInfo(pkg, 1, "fixture", "$pkg.ui.Navigate"))
+        val h = harness(rules = rules, confirmed = emptyMap())
+        val home = "$pkg.ui.MainActivity"
+        h.engine.onWindowState(pkg, home, 10L)
+        h.engine.onWindowState(pkg, "$pkg.login.MainActivity", 11L, declaredLanding = true)
+        assertEquals(0, h.scanner.calls)
+        h.scanner.defaultOutcome = { outcome(skipNode("TOP_RIGHT").copy(viewId = null, skipLabel = true)) }
+        h.engine.onWindowState(pkg, home, 12L, declaredLanding = true)
+        h.engine.onWindowState(pkg, home, 12L, declaredLanding = true)
+        assertEquals(0, h.scanner.calls)
+        advance(200)
+        assertEquals(2, h.scanner.calls)
+        assertTrue(h.clicker.requests.single().byLabel)
+    }
+
+    @Test
+    fun arbitraryNavigationCannotExtendAutomaticDetection() = runTest {
+        val rules = AutomaticSkip.rules(InstalledAppInfo(pkg, 1, "fixture", splash))
+        for (page in listOf(content, "$pkg.LoginSplashAdActivity", "other.SplashAdActivity")) {
+            val h = harness(rules = rules)
+            h.engine.onWindowState(pkg, splash, 11L)
+            h.engine.onWindowState(pkg, page, 12L)
+            h.engine.onWindowState(pkg, "$pkg.SplashAdActivity", 13L)
+            assertNull(h.engine.activeSessionId)
+            assertEquals(1, h.scanner.calls)
+            assertTrue(h.clicker.requests.isEmpty())
+        }
+    }
+
+    @Test
+    fun automaticDetectionStartsOnLaunchAndRechecksOnceWithoutInventingSuccess() = runTest {
+        val h = harness(
+            rules = AutomaticSkip.rules(InstalledAppInfo(pkg, 1, "fixture", splash)),
+            confirmed = emptyMap()
+        )
+        advance(60_000)
+        assertEquals(0, h.scanner.calls)
+        h.scanner.queue.add { outcome() }
+        h.scanner.defaultOutcome = { outcome(skipNode("TOP_RIGHT").copy(viewId = "$pkg:id/skip_ad")) }
+        h.engine.onWindowState(pkg, splash, 15L)
+        h.engine.onContentChanged(pkg, 15L)
+        advance(200)
+        h.engine.onWindowState(pkg, splash, 15L)
+        h.engine.onContentChanged(pkg, 15L)
+        advance(5000)
+        assertEquals(3, h.scanner.calls)
+        assertTrue(h.clicker.requests.single().automatic)
+        assertEquals(RejectReason.NO_POST_CONDITION, (h.outcomes.last() as SessionOutcome.Unconfirmed).reason)
     }
 
     @Test
@@ -751,5 +886,107 @@ class RecognitionEngineTest {
         assertTrue("expected SCAN_FAILED but was $last", last is SessionOutcome.Rejected && last.reason == RejectReason.SCAN_FAILED)
         assertNull(h.engine.activeSessionId)
         assertEquals(0, h.clicker.requests.size)
+    }
+
+    private val markerViewId = "$pkg:id/ad_root"
+    private val markerClass = "android.widget.RelativeLayout"
+    private val pageMarker = PageMarker(markerViewId, markerClass)
+
+    private fun markerRule() = rule().copy(marker = pageMarker)
+
+    private fun markerNode() = NodeSnapshot(
+        viewId = markerViewId,
+        bounds = RectI(0, 0, 1080, 2400),
+        className = markerClass,
+        clickable = false
+    )
+
+    @Test
+    fun splashWindowBeforeAdViewsAttach_waitsForMarkerThenClicksOnce() = runTest {
+        val h = harness(rules = listOf(markerRule()))
+        // First scan right after the window-state event: the activity window exists, the ad
+        // views have not been attached yet, so the splash-page marker is absent.
+        h.scanner.queue.add { outcome() }
+        h.scanner.defaultOutcome = { outcome(markerNode(), skipNode("TOP_RIGHT")) }
+
+        h.engine.onWindowState(pkg, splash, 11L)
+        assertEquals("loading page must not end the session", 1, h.scanner.calls)
+        assertEquals(1L, h.engine.activeSessionId)
+        assertEquals(0, h.outcomes.size)
+        val loading = h.scans.single()
+        assertEquals(RejectReason.NOT_SPLASH_PAGE, loading.reason)
+        assertEquals(0, h.clicker.requests.size)
+
+        // Content update once the ad is inflated: marker + skip button are now present.
+        h.engine.onContentChanged(pkg, 11L)
+        advance(100)
+        assertEquals(1, h.clicker.requests.size)
+        val request = h.clicker.requests.single()
+        assertEquals("r1", request.ruleId)
+        assertEquals(pageMarker, request.marker)
+        assertEquals(boundsAt("TOP_RIGHT"), request.bounds)
+        assertTrue(h.outcomes.last() is SessionOutcome.ActionSubmitted)
+
+        h.confirm(90L)
+        assertTrue(h.outcomes.last() is SessionOutcome.Confirmed)
+        assertEquals(1, h.clicker.requests.size)
+    }
+
+    @Test
+    fun duplicateMarkerOnFirstScan_neverRetriesEvenIfItBecomesUnique() = runTest {
+        val h = harness(rules = listOf(markerRule()))
+        h.scanner.queue.add { outcome(markerNode(), markerNode(), skipNode("TOP_RIGHT")) }
+        h.scanner.defaultOutcome = { outcome(markerNode(), skipNode("TOP_RIGHT")) }
+        h.engine.onWindowState(pkg, splash, 11L)
+        h.engine.onContentChanged(pkg, 11L)
+        advance(200)
+        assertEquals(RejectReason.AMBIGUOUS, h.scans.single().reason)
+        assertNull(h.engine.activeSessionId)
+        assertTrue(h.clicker.requests.isEmpty())
+    }
+
+    @Test
+    fun markerSeenThenLost_rejectsImmediatelyAsNotSplashPage() = runTest {
+        val h = harness(rules = listOf(markerRule()))
+        h.scanner.queue.add { outcome(markerNode()) } // marker present, skip not yet rendered
+        h.scanner.defaultOutcome = { outcome() } // marker gone without any click
+
+        h.engine.onWindowState(pkg, splash, 11L)
+        assertEquals(1L, h.engine.activeSessionId)
+        assertEquals(0, h.outcomes.size)
+        assertEquals(RejectReason.NO_MATCH, h.scans.single().reason)
+
+        h.engine.onContentChanged(pkg, 11L)
+        advance(100)
+        val last = h.outcomes.single()
+        assertTrue("expected NOT_SPLASH_PAGE but was $last", last is SessionOutcome.Rejected && last.reason == RejectReason.NOT_SPLASH_PAGE)
+        assertNull(h.engine.activeSessionId)
+        assertEquals(0, h.clicker.requests.size)
+
+        // No further scans or clicks after the page was rejected as changed.
+        h.engine.onContentChanged(pkg, 11L)
+        advance(2000)
+        assertEquals(2, h.scanner.calls)
+    }
+
+    @Test
+    fun markerNeverAppears_exhaustsScanBudgetWithoutClick() = runTest {
+        val h = harness(rules = listOf(markerRule()))
+        h.scanner.defaultOutcome = { outcome(skipNode("TOP_RIGHT")) } // clickable target but no marker
+
+        h.engine.onWindowState(pkg, splash, 11L)
+        assertEquals(1, h.scanner.calls)
+        assertEquals(0, h.outcomes.size)
+
+        // Later content updates keep arriving but the marker never shows up.
+        repeat(RecognitionConfig().maxScansPerSession - 1) {
+            h.engine.onContentChanged(pkg, 11L)
+            advance(100)
+        }
+        assertEquals(RecognitionConfig().maxScansPerSession, h.scanner.calls)
+        val last = h.outcomes.single()
+        assertTrue("expected BUDGET_EXHAUSTED but was $last", last is SessionOutcome.Rejected && last.reason == RejectReason.BUDGET_EXHAUSTED)
+        assertEquals(0, h.clicker.requests.size)
+        assertNull(h.engine.activeSessionId)
     }
 }

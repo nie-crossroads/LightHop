@@ -14,5 +14,6 @@ data class AppIdentity(
 data class InstalledAppInfo(
     val packageName: String,
     val versionCode: Long,
-    val signatureHash: String
+    val signatureHash: String,
+    val launcher: String? = null
 )

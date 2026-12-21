@@ -29,6 +29,7 @@ import com.lighthop.app.ui.theme.LightHopPalette
  */
 @Composable
 fun DebugProbePanel(probe: ProbeState) {
+    if (probe == ProbeState()) return
     Spacer(Modifier.height(16.dp))
     Box(
         modifier = Modifier
@@ -70,7 +71,7 @@ fun DebugProbePanel(probe: ProbeState) {
             ProbeRow("拒绝结果统计", formatCounts(probe.rejectedOutcomes))
             ProbeRow("取消结果统计", formatCounts(probe.cancelledOutcomes))
             ProbeRow("策略版本", probe.lastPolicyVersion?.toString() ?: "—")
-            TextButton(onClick = { RecognitionProbe.resetForTests() }) {
+            TextButton(onClick = { RecognitionProbe.startForTests() }) {
                 Text(text = "重置观测", color = LightHopPalette.AccentText, fontSize = 14.sp)
             }
         }

@@ -460,8 +460,17 @@ class ServiceRecognitionTest {
 
     @Test
     fun t28_sameWindowReusesIdAfterSplash_zeroClicks() {
+        // The fixture removes the page marker at 700ms. If an earlier scan already saw the marker
+        // the session is rejected as NOT_SPLASH_PAGE at once; if the first scan only lands after
+        // the marker is gone it is treated as a still-loading splash page and ends at the rule
+        // deadline with EXPIRED. Both paths must reject without a candidate or a click.
         launchNoClickSplash(
-            expected = { (it.rejectedOutcomes[RejectReason.NOT_SPLASH_PAGE] ?: 0) == 1 },
+            expected = {
+                val notSplashPage = (it.rejectedOutcomes[RejectReason.NOT_SPLASH_PAGE] ?: 0) == 1
+                val expiredWithMarkerMissing = (it.rejectedOutcomes[RejectReason.EXPIRED] ?: 0) == 1 &&
+                    it.lastScanReason == RejectReason.NOT_SPLASH_PAGE
+                (notSplashPage || expiredWithMarkerMissing) && it.candidateDecisions == 0
+            },
             pos = "TOP_RIGHT", target = "REUSE"
         )
     }

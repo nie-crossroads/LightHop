@@ -2,15 +2,16 @@
 
 package com.lighthop.app.ui.apps
 
-import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.ComponentName
-import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.unit.sp
 import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
@@ -30,36 +31,28 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lighthop.app.core.policy.AppRuntimeInfo
-import com.lighthop.app.data.repository.AddTargetResult
 import com.lighthop.app.ui.AppViewModel
 import com.lighthop.app.ui.components.AppRow
 import com.lighthop.app.ui.components.ChoiceDialog
 import com.lighthop.app.ui.components.DialogBody
-import com.lighthop.app.ui.components.DialogTitle
 import com.lighthop.app.ui.components.EmptyState
 import com.lighthop.app.ui.components.LhChip
-import com.lighthop.app.ui.components.LhDialog
-import com.lighthop.app.ui.components.SecondaryButton
 import com.lighthop.app.ui.components.LhListCard
 import com.lighthop.app.ui.components.LhTopBar
-import com.lighthop.app.ui.components.PreviewDialog
 import com.lighthop.app.ui.components.PrimaryButton
 import com.lighthop.app.ui.components.RowDivider
-import com.lighthop.app.ui.components.SearchField
 import com.lighthop.app.ui.components.TextAction
+import com.lighthop.app.ui.components.SearchField
 import com.lighthop.app.ui.theme.LightHopPalette
 
 private val SORT_OPTIONS = listOf("默认排序", "按名称排序", "已开启优先")
@@ -72,8 +65,11 @@ fun AppsRoute(vm: AppViewModel, onOpenDetail: (String) -> Unit) {
     var sort by rememberSaveable { mutableIntStateOf(0) }
     var showSort by remember { mutableStateOf(false) }
     var showAdd by rememberSaveable { mutableStateOf(false) }
-    var previewTarget by rememberSaveable { mutableStateOf<String?>(null) }
 
+    if (showAdd) {
+        AppPickerScreen(vm, { showAdd = false; query = ""; filter = 0 }, { showAdd = false })
+        return
+    }
     val all = snapshot.catalog.apps.mapNotNull { snapshot.apps[it.packageName] }
     val total = all.size
     val onCount = all.count { it.selected }
@@ -142,7 +138,6 @@ fun AppsRoute(vm: AppViewModel, onOpenDetail: (String) -> Unit) {
                             info = info,
                             onClick = { onOpenDetail(info.preset.packageName) },
                             onToggle = { checked -> vm.setAppEnabled(info.preset.packageName, checked) },
-                            onPreview = { previewTarget = info.preset.packageName }
                         )
                     }
                 }
@@ -161,123 +156,69 @@ fun AppsRoute(vm: AppViewModel, onOpenDetail: (String) -> Unit) {
         )
     }
 
-    if (showAdd) {
-        InstalledAppDialog(
-            vm = vm,
-            onSelected = { pkg ->
-                showAdd = false
-                query = ""
-                filter = 0
-                onOpenDetail(pkg)
-            },
-            onDismiss = { showAdd = false }
-        )
-    }
 
-    val target = previewTarget
-    if (target != null) {
-        PreviewDialog(vm = vm, packageName = target, onDismiss = { previewTarget = null })
-    }
 }
 
-/** Delegate the list to Android and resolve only the one launcher entry the user chose. */
-internal fun activityPickerIntent(context: Context): Intent? {
-    val target = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    val picker = Intent(Intent.ACTION_PICK_ACTIVITY)
-        .putExtra(Intent.EXTRA_INTENT, target)
-        .putExtra(Intent.EXTRA_TITLE, "选择已安装的应用")
-    val resolver = context.packageManager.resolveActivity(picker, PackageManager.MATCH_SYSTEM_ONLY)
-        ?.activityInfo ?: return null
-    if (!resolver.exported || resolver.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0) return null
-    return picker.setComponent(ComponentName(resolver.packageName, resolver.name))
-}
-
-internal fun selectedLauncherLabel(context: Context, selected: ComponentName): String? {
-    if (selected.packageName == context.packageName) return null
-    val pm = context.packageManager
-    return try {
-        val activity = pm.getActivityInfo(selected, 0)
-        if (!activity.exported || !activity.enabled || !activity.applicationInfo.enabled) return null
-        activity.applicationInfo.loadLabel(pm).toString().lineSequence().first().trim()
-            .take(24).ifBlank { selected.packageName.take(24) }
-    } catch (_: PackageManager.NameNotFoundException) {
-        null
-    } catch (_: SecurityException) {
-        null
-    }
-}
+private data class Choice(val pkg: String, val name: String)
 
 @Composable
-internal fun InstalledAppDialog(vm: AppViewModel, onSelected: (String) -> Unit, onDismiss: () -> Unit, forRule: Boolean = false) {
+internal fun AppPickerScreen(vm: AppViewModel, onSelected: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val snapshot by vm.snapshot.collectAsStateWithLifecycle()
-    var component by rememberSaveable { mutableStateOf<ComponentName?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var search by remember { mutableStateOf("") }
+    var chosen by remember { mutableStateOf(emptyList<String>()) }
     var saving by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            component = result.data?.component
-            if (component == null) error = "系统未返回有效应用，请重新选择"
+    var choices by remember { mutableStateOf<List<Choice>?>(null) }
+    androidx.activity.compose.BackHandler { if (!saving) onDismiss() }
+    androidx.compose.runtime.LaunchedEffect(context) {
+        choices = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val pm = context.packageManager
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            pm.queryIntentActivities(intent, 0).mapNotNull {
+                val a = it.activityInfo ?: return@mapNotNull null
+                if (!a.enabled || !a.exported || !a.applicationInfo.enabled || a.packageName == context.packageName) return@mapNotNull null
+                val label = runCatching { a.applicationInfo.loadLabel(pm).toString().lineSequence().first().trim() }.getOrDefault("")
+                Choice(a.packageName, label.ifBlank { a.packageName }.take(24))
+            }.distinctBy { it.pkg }.sortedWith(compareBy(java.text.Collator.getInstance()) { it.name })
         }
     }
-    fun choose() {
-        error = null
-        val intent = activityPickerIntent(context)
-        if (intent == null) {
-            error = "此设备未提供系统应用选择器"
-            return
-        }
-        try {
-            picker.launch(intent)
-        } catch (_: ActivityNotFoundException) {
-            error = "系统应用选择器暂不可用"
-        } catch (_: SecurityException) {
-            error = "系统限制了应用选择，请检查系统设置"
-        }
-    }
-
-    val selected = component
-    val label = remember(selected) { selected?.let { selectedLauncherLabel(context, it) } }
-    LhDialog(onDismiss = { if (!saving) onDismiss() }) {
-        DialogTitle("添加自选应用")
-        if (selected == null || label == null) {
-            DialogBody(if (selected == null) "从系统列表中选择一款应用。轻跃只接收你选中的应用。" else "无法添加该应用，请选择其他应用。")
+    val visible = choices.orEmpty().filter { it.name.contains(search.trim(), true) || it.pkg.contains(search.trim(), true) }
+    Column(Modifier.fillMaxSize().background(LightHopPalette.Background).statusBarsPadding().imePadding()) {
+        LhTopBar(title = "添加应用", onBack = { if (!saving) onDismiss() })
+        Column(Modifier.padding(horizontal = 18.dp)) {
+            SearchField(search, { search = it }, "搜索应用名或包名")
             Spacer(Modifier.height(10.dp))
-            PrimaryButton(text = "选择已安装的应用", onClick = ::choose)
-        } else {
-            val pkg = selected.packageName
-            val exists = pkg in snapshot.apps
-            DialogBody(label, LightHopPalette.Text)
-            DialogBody(pkg)
-            DialogBody(if (exists) "应用已在列表中，可直接选择。" else "添加后先预览跳过按钮，再按需开启应用和规则。")
-            Spacer(Modifier.height(10.dp))
-            PrimaryButton(
-                text = if (!exists) "添加应用" else if (forRule) "选择此应用" else "查看应用详情",
-                enabled = !saving && snapshot.loaded,
-                onClick = {
-                    val currentLabel = selectedLauncherLabel(context, selected)
-                    if (currentLabel == null) {
-                        component = null
-                        error = "应用状态已变化，请重新选择"
-                    } else if (exists) {
-                        onSelected(pkg)
-                    } else {
-                        saving = true
-                        vm.addManualApp(pkg, currentLabel) { result ->
-                            saving = false
-                            when (result) {
-                                AddTargetResult.Added -> onSelected(pkg)
-                                is AddTargetResult.Rejected -> error = result.message
-                            }
+            DialogBody("可多选。启动后 5 秒内，通用检测会在任意位置匹配小型可点击按钮及其直接文字子控件上的“跳过”“跳过广告”及倒计时，不保存文字。")
+            if (visible.isEmpty()) EmptyState(if (choices == null) "正在加载…" else "没有匹配的应用")
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                items(visible, key = { it.pkg }) { item ->
+                    val active = snapshot.apps[item.pkg]?.covered == true
+                    val checked = item.pkg in chosen
+                    Row(Modifier.fillMaxWidth().toggleable(checked || active, enabled = !saving && !active,
+                        role = androidx.compose.ui.semantics.Role.Checkbox) {
+                        chosen = if (it) chosen + item.pkg else chosen - item.pkg
+                    }.padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, color = LightHopPalette.Text, maxLines = 1)
+                            Text(if (active) "已开启" else item.pkg, color = LightHopPalette.Muted, maxLines = 1, fontSize = 12.sp)
                         }
+                        Checkbox(checked || active, onCheckedChange = null, enabled = !active && !saving)
                     }
+                    RowDivider()
                 }
-            )
-            Spacer(Modifier.height(10.dp))
-            SecondaryButton(text = "重新选择", onClick = ::choose, enabled = !saving)
+            }
+            PrimaryButton(text = if (saving) "正在添加…" else "添加并开启（${chosen.size}）",
+                enabled = !saving && snapshot.loaded && chosen.isNotEmpty(), onClick = {
+                    val batch = choices.orEmpty().filter { it.pkg in chosen }.associate { it.pkg to it.name }
+                    if (batch.isEmpty()) return@PrimaryButton
+                    saving = true
+                    vm.addAndEnable(batch) { failed ->
+                        saving = false
+                        vm.toast(if (failed.isEmpty()) "已开启 ${batch.size} 个应用的检测" else "未能开启：${failed.joinToString("、")}")
+                        onSelected()
+                    }
+                })
+            Spacer(Modifier.height(12.dp))
         }
-        error?.let { DialogBody(it, Color(0xFFFF8585)) }
-        Spacer(Modifier.height(10.dp))
-        SecondaryButton(text = "取消", onClick = onDismiss, enabled = !saving)
     }
 }

@@ -1,14 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Resolve a named launcher app. LightHop never queries an application list. -->
+    <!-- Only launchable activities are visible to the local picker. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.PICK_ACTIVITY" />
         </intent>
     </queries>
 

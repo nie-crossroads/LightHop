@@ -3,6 +3,7 @@ package com.lighthop.app.core.matcher
 import com.lighthop.app.core.model.NodeSnapshot
 import com.lighthop.app.core.model.RectI
 import com.lighthop.app.core.model.Region
+import com.lighthop.app.core.rules.AutomaticSkip
 
 /** Fixed rejection reasons. UI and diagnostics only ever show these enum names. */
 enum class RejectReason {
@@ -51,7 +52,7 @@ data class NodeLocator(
 )
 
 sealed interface Decision {
-    data class Candidate(val locator: NodeLocator, val ruleId: String) : Decision
+    data class Candidate(val locator: NodeLocator, val ruleId: String, val evidence: PageMarker? = null) : Decision
     data class Skip(val reason: RejectReason) : Decision
 }
 
@@ -87,17 +88,52 @@ object DefaultRuleMatcher : RuleMatcher {
         if (!input.scanComplete) return Decision.Skip(RejectReason.INCOMPLETE_SCAN)
         if (!input.windowBounds.isValid) return Decision.Skip(RejectReason.INVALID_BOUNDS)
 
+        var evidence: PageMarker? = null
+        if (activeRules.any { it.source == RuleSource.AUTOMATIC }) {
+            var target: NodeSnapshot? = null
+            var container: NodeSnapshot? = null
+            for (node in input.nodes) {
+                if (AutomaticSkip.isMarker(input.packageName, node.viewId, node.className)) {
+                    if (container != null && container !== node) return Decision.Skip(RejectReason.AMBIGUOUS)
+                    container = node
+                }
+                if (!node.skipLabel && !AutomaticSkip.isTarget(input.packageName, node.viewId)) continue
+                if (target != null && target !== node) return Decision.Skip(RejectReason.AMBIGUOUS)
+                target = node
+            }
+            if (target == null) return Decision.Skip(RejectReason.NO_MATCH)
+            if (target.skipLabel) {
+                if (!AutomaticSkip.eligibleButton(target, input.windowBounds)) return Decision.Skip(RejectReason.OUT_OF_REGION)
+                val rule = activeRules.singleOrNull { it.source == RuleSource.AUTOMATIC && it.byLabel &&
+                    it.type.className == target.className } ?: return Decision.Skip(RejectReason.CONFLICT)
+                return Decision.Candidate(NodeLocator(target.viewId.orEmpty(), target.bounds,
+                    rule.type.className), rule.id)
+            }
+            if (AutomaticSkip.requiresMarker(activity, requireNotNull(target.viewId))) {
+                val marker = container ?: return Decision.Skip(RejectReason.NO_MATCH)
+                if (!marker.bounds.isValid || !input.windowBounds.contains(marker.bounds) ||
+                    !marker.bounds.contains(target.bounds)) return Decision.Skip(RejectReason.INVALID_BOUNDS)
+                evidence = PageMarker(requireNotNull(marker.viewId), requireNotNull(marker.className))
+            }
+            if (target.bounds.width > input.windowBounds.width / 3 ||
+                    target.bounds.height > input.windowBounds.height / 6) {
+                return Decision.Skip(RejectReason.INVALID_BOUNDS)
+            }
+        }
+
         // Splash-page evidence: an authorised page marker must be present exactly once.
         val markers = activeRules.mapNotNull { it.marker }.distinct()
         for (marker in markers) {
             val count = input.nodes.count { it.viewId == marker.viewId && it.className == marker.className }
-            if (count != 1) return Decision.Skip(RejectReason.NOT_SPLASH_PAGE)
+            if (count > 1) return Decision.Skip(RejectReason.AMBIGUOUS)
+            if (count == 0) return Decision.Skip(RejectReason.NOT_SPLASH_PAGE)
         }
 
         // Each visited node produces a fresh snapshot. Identical fields or overlapping
         // rectangles do not prove identity. Only repeated references can be merged.
         val exactMatches = mutableListOf<Pair<CompiledRule, NodeSnapshot>>()
         for (rule in activeRules) {
+            if (rule.byLabel) continue
             var match: NodeSnapshot? = null
             for (node in input.nodes) {
                 if (node.viewId != rule.viewId || node.className != rule.type.className) continue
@@ -155,7 +191,8 @@ object DefaultRuleMatcher : RuleMatcher {
                 bounds = node.bounds,
                 className = requireNotNull(node.className)
             ),
-            ruleId = chosen.first.id
+            ruleId = chosen.first.id,
+            evidence = evidence
         )
     }
 

@@ -1,6 +1,7 @@
 package com.lighthop.app.core.scan
 
 import com.lighthop.app.core.model.RectI
+import com.lighthop.app.core.model.NodeSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -79,9 +80,28 @@ class NodeProjectorTest {
     }
 
     @Test
-    fun nodeSnapshotExposesExactlyFourProperties() {
+    fun nodeSnapshotAddsOnlyBooleanLabelDecision() {
         val names = NodeSnapshotProperties.names()
-        assertEquals(setOf("viewId", "bounds", "className", "clickable"), names)
+        assertEquals(setOf("viewId", "bounds", "className", "clickable", "skipLabel"), names)
+        assertEquals(Boolean::class.javaPrimitiveType, NodeSnapshot::class.java.getDeclaredField("skipLabel").type)
+    }
+
+    @Test fun directChildrenAreReusedAndNeverFlattenDescendants() {
+        val child = FakeNodeView("id/label", children = listOf(FakeNodeView("id/nested")))
+        val root = FakeNodeView("id/root", clickable = true, children = listOf(child))
+        var count = 0
+        val result = NodeProjector().project(root, stopOnGap = true) { view, _, direct ->
+            if (view === root) {
+                count++
+                assertEquals(listOf(child), direct)
+            }
+            false
+        }
+        assertTrue(result.complete)
+        assertEquals(1, count)
+        assertFalse(NodeProjector().project(root, expired = { true }).complete)
+        val gap = FakeNodeView("id/missing", children = listOf(child), brokenChild = true)
+        assertFalse(NodeProjector().project(gap, stopOnGap = true).complete)
     }
 
     @Test
@@ -168,10 +188,14 @@ class NodeProjectorTest {
                 .map { it.trim() }
                 .filterNot { it.startsWith("*") || it.startsWith("//") || it.startsWith("/*") }
                 .joinToString("\n")
+            val checked = if (file.name == "AndroidNodeScanner.kt") {
+                assertEquals(1, codeOnly.lines().count { it.trim() == "AutomaticSkip.classify(info.text)" })
+                codeOnly.replace("AutomaticSkip.classify(info.text)", "")
+            } else codeOnly
             forbiddenTokens.forEach { token ->
                 assertFalse(
                     "${file.name} must not reference forbidden token '$token'",
-                    codeOnly.contains(token)
+                    checked.contains(token)
                 )
             }
             // Only the single guarded clicker may call performAction, and exactly once.

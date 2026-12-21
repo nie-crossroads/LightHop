@@ -10,6 +10,7 @@ import com.lighthop.app.core.engine.NodeClicker
 import com.lighthop.app.core.matcher.RejectReason
 import com.lighthop.app.core.model.RectI
 import com.lighthop.app.core.scan.NodeProjector
+import com.lighthop.app.core.rules.AutomaticSkip
 import com.lighthop.app.data.AndroidAppInfoProvider
 
 /**
@@ -22,8 +23,8 @@ import com.lighthop.app.data.AndroidAppInfoProvider
  * - re-checks installed identity (version code + signature hash), keyguard, active window,
  *   package, window id, window bounds and the exact four-field match of the target node;
  * - invokes `performAction(ACTION_CLICK)` at most once and never retries;
- * - never reads text, contentDescription, hint or any other node attribute; never uses
- *   coordinates, gestures or parent containers.
+ * - never reads contentDescription, hint or any other node attribute; never uses
+ *   coordinates, gestures or arbitrary ancestors.
  */
 internal class AndroidNodeClicker(
     private val service: LightHopAccessibilityService,
@@ -40,7 +41,7 @@ internal class AndroidNodeClicker(
             return ClickResult.NotActionable(RejectReason.STALE_WINDOW)
         }
         return try {
-            val root = service.rootInActiveWindow
+            val root = service.readRoot(request.automatic)
                 ?: return ClickResult.NotActionable(RejectReason.STALE_WINDOW)
             if (root.packageName?.toString() != request.packageName ||
                 root.windowId.toLong() != request.windowId
@@ -97,47 +98,36 @@ internal class AndroidNodeClicker(
         var match: AccessibilityNodeInfo? = null
         var markerCount = 0
         val marker = request.marker
-        var complete = true
-        var visited = 0
-        var remainingLookups = NodeProjector.DEFAULT_MAX_NODES - 1
-        val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
-        stack.addLast(root to 0)
-        while (stack.isNotEmpty()) {
-            if (visited >= NodeProjector.DEFAULT_MAX_NODES) {
-                complete = false
-                break
-            }
-            val (node, depth) = stack.removeLast()
-            visited += 1
+        val projector = if (request.automatic)
+            NodeProjector(NodeProjector.AUTOMATIC_MAX_NODES, NodeProjector.AUTOMATIC_MAX_DEPTH)
+        else NodeProjector()
+        var failure: RejectReason? = null
+        val projected = projector.project(AndroidNodeView(root, request.automatic), stopOnGap = true,
+            expired = { SystemClock.elapsedRealtime() >= request.expiresAtMs || failure != null }
+        ) { view, snapshot, children ->
+            val adapter = view as AndroidNodeView
+            val node = adapter.info
             val id = node.viewIdResourceName
-            if (marker != null && id == marker.viewId && node.className?.toString() == marker.className) {
-                markerCount++
+            val label = request.automatic && adapter.matchesSkip(request.packageName, request.windowId,
+                request.expiresAtMs, snapshot, windowBounds, children)
+            val selected = if (request.byLabel) label && id.orEmpty() == request.viewId else id == request.viewId
+            if (request.automatic && !selected && (label || AutomaticSkip.isTarget(request.packageName, id))) {
+                failure = RejectReason.AMBIGUOUS
             }
-            if (id == request.viewId) {
-                // Never use location or clickability to disambiguate duplicated IDs.
-                if (match != null) return LocateResult.Failed(RejectReason.AMBIGUOUS)
+            if (request.automatic && marker != null && AutomaticSkip.isMarker(request.packageName, id, snapshot.className)) {
+                val bounds = snapshot.bounds
+                if (id != marker.viewId || !windowBounds.contains(bounds) || !bounds.contains(request.bounds))
+                    failure = RejectReason.NOT_SPLASH_PAGE
+            }
+            if (marker != null && id == marker.viewId && snapshot.className == marker.className) markerCount++
+            if (selected) {
+                if (match != null) failure = RejectReason.AMBIGUOUS
                 match = node
             }
-            val children = node.childCount
-            if (children > 0) {
-                if (depth >= NodeProjector.DEFAULT_MAX_DEPTH) {
-                    complete = false
-                } else {
-                    val allowed = minOf(children, remainingLookups)
-                    if (allowed < children) complete = false
-                    remainingLookups -= allowed
-                    for (index in allowed - 1 downTo 0) {
-                        val child = node.getChild(index)
-                        if (child == null) {
-                            complete = false
-                            continue
-                        }
-                        stack.addLast(child to depth + 1)
-                    }
-                }
-            }
+            label
         }
-        if (!complete) return LocateResult.Failed(RejectReason.INCOMPLETE_SCAN)
+        failure?.let { return LocateResult.Failed(it) }
+        if (!projected.complete) return LocateResult.Failed(RejectReason.INCOMPLETE_SCAN)
         if (marker != null && markerCount != 1) return LocateResult.Failed(RejectReason.NOT_SPLASH_PAGE)
         val found = match ?: return LocateResult.Failed(RejectReason.STALE_WINDOW)
         if (found.className?.toString() != request.className || !found.isClickable ||

@@ -4,8 +4,6 @@ import com.lighthop.app.core.engine.RecognitionPolicy
 import com.lighthop.app.core.policy.AppSelection
 import com.lighthop.app.core.policy.AppRuntimeInfo
 import com.lighthop.app.core.policy.PolicyBuilder
-import com.lighthop.app.core.policy.StoredRule
-import com.lighthop.app.core.rules.AppPreset
 import com.lighthop.app.core.rules.BuiltinCatalog
 import com.lighthop.app.core.time.AppClock
 import com.lighthop.app.data.AndroidAppInfoProvider
@@ -77,6 +75,35 @@ class PolicyRuntime @Inject constructor(
         refreshTrigger.value = refreshTrigger.value + 1
     }
 
+    suspend fun addAndEnable(pkg: String, name: String): Boolean = withContext(Dispatchers.IO) {
+        val current = snapshot.value.apps[pkg]
+        if (current != null) return@withContext current.covered ||
+            ((current.canDetectAutomatically || current.enabledRuleCount > 0) && setDetection(pkg, true))
+        val info = appInfo.readTarget(pkg) ?: return@withContext false
+        if (!com.lighthop.app.core.rules.AutomaticSkip.supports(info)) return@withContext false
+        val added = config.addManualApp(pkg, name, info) is AddTargetResult.Added
+        if (added) refreshInstalled()
+        added
+    }
+
+    suspend fun setDetection(pkg: String, enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (!enabled) {
+            config.setAppEnabled(pkg, false)
+            return@withContext true
+        }
+        val current = snapshot.value.apps[pkg] ?: return@withContext false
+        val installed = appInfo.readTarget(pkg) ?: return@withContext false
+        if (current.approved) {
+            config.setAppEnabled(pkg, true)
+        } else {
+            if (!current.canDetectAutomatically ||
+                !com.lighthop.app.core.rules.AutomaticSkip.supports(installed)) return@withContext false
+            config.enableAutomatic(installed)
+        }
+        refreshInstalled()
+        true
+    }
+
     fun onServiceConnected() {
         refreshInstalled()
     }
@@ -102,7 +129,7 @@ class PolicyRuntime @Inject constructor(
         val catalog = baseCatalog.withManualApps(config.manualPresets(inputs.manual))
         val installed = HashMap<String, com.lighthop.app.core.model.InstalledAppInfo?>()
         for (app in catalog.apps) {
-            installed[app.packageName] = appInfo.read(app.packageName)
+            installed[app.packageName] = appInfo.readTarget(app.packageName)
         }
         val selfHash = appInfo.selfSignatureHash()
         val selections = inputs.selections.map {
@@ -111,7 +138,8 @@ class PolicyRuntime @Inject constructor(
                 enabled = it.enabled,
                 genericConfirmed = it.genericConfirmed,
                 confirmedVersionCode = it.confirmedVersionCode,
-                confirmedSignatureHash = it.confirmedSignatureHash
+                confirmedSignatureHash = it.confirmedSignatureHash,
+                automaticLauncher = it.automaticLauncher
             )
         }
         val rules = inputs.rules.map { it.toStoredRule() }

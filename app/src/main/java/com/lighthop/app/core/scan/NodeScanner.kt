@@ -15,4 +15,6 @@ data class ScanOutcome(
 /** Reads the current active window at scan time. Implementations must not cache nodes. */
 fun interface NodeScanner {
     fun scan(packageName: String, windowId: Long, expectedIdentity: AppIdentity?): ScanOutcome
+    fun scanAutomatic(packageName: String, windowId: Long, expectedIdentity: AppIdentity?, expires: Long): ScanOutcome =
+        scan(packageName, windowId, expectedIdentity)
 }

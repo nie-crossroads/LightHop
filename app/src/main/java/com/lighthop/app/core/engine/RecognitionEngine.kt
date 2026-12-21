@@ -6,12 +6,14 @@ import com.lighthop.app.core.matcher.DefaultRuleMatcher
 import com.lighthop.app.core.matcher.MatchInput
 import com.lighthop.app.core.matcher.RejectReason
 import com.lighthop.app.core.matcher.RuleMatcher
+import com.lighthop.app.core.matcher.RuleSource
 import com.lighthop.app.core.matcher.resolveActivityName
 import com.lighthop.app.core.model.AppIdentity
 import com.lighthop.app.core.model.NodeSnapshot
 import com.lighthop.app.core.model.RectI
 import com.lighthop.app.core.scan.NodeScanner
 import com.lighthop.app.core.scan.ScanOutcome
+import com.lighthop.app.core.rules.AutomaticSkip
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -159,18 +161,26 @@ class RecognitionEngine(
         val id: Long,
         val policyVersion: Long,
         val packageName: String,
-        val activity: String,
-        val windowId: Long,
+        var activity: String,
+        var windowId: Long,
         val startedAtMs: Long,
         val maxTimeoutMs: Int,
         val expectedIdentity: AppIdentity?,
-        val rules: List<CompiledRule>
+        var rules: List<CompiledRule>
     ) {
+        var redirected = false
+        var followedAdWindow = false
         var scans: Int = 0
         var pendingScan: Job? = null
         var deadlineJob: Job? = null
         var finished: Boolean = false
         var attempted: Boolean = false
+
+        /**
+         * Set once a scan has observed every splash-page marker exactly once. Before that, a
+         * missing marker means the page is still loading; afterwards it means the page changed.
+         */
+        var markerSeen: Boolean = false
     }
 
     private class Confirmation(
@@ -253,12 +263,19 @@ class RecognitionEngine(
         session?.let { finishCancelled(it, RejectReason.STALE_WINDOW) }
     }
 
-    fun onWindowState(packageName: String, rawActivity: String, windowId: Long, eventAgeMs: Long = 0) {
+    fun onWindowState(
+        packageName: String, rawActivity: String, windowId: Long, eventAgeMs: Long = 0,
+        declaredAdPage: Boolean = false, declaredLanding: Boolean = false,
+        declaredRedirect: Boolean = false
+    ) {
         if (windowId < 0 || rawActivity.isBlank() || eventAgeMs < 0) {
             onWindowIdentityLost()
             return
         }
         val resolvedActivity = resolveActivityName(packageName, rawActivity)
+        val dedicated = declaredAdPage && AutomaticSkip.isAdPage(packageName, resolvedActivity)
+
+        val landing = declaredLanding && AutomaticSkip.isLanding(packageName, resolvedActivity)
 
         // Observation of the post-click window transition happens before any new recognition work.
         confirmation?.let { pending ->
@@ -271,6 +288,30 @@ class RecognitionEngine(
                 // Repeated window-state event in the same window: never reopen or extend the session.
                 return
             }
+            // Framework panes can emit state events without replacing the Activity.
+            // The live root must still match this package and window on every read.
+            if (active.packageName == packageName &&
+                active.rules.first().source == RuleSource.AUTOMATIC &&
+                (rawActivity.startsWith("android.") ||
+                    rawActivity.startsWith("androidx."))) return
+            val redirect = declaredRedirect && !active.redirected &&
+                clock.nowMs() - active.startedAtMs < 1500 && AutomaticSkip.canRedirect(packageName, resolvedActivity)
+            // Keep the original timer, scan and click budgets across the launcher redirect.
+            if (running && active.packageName == packageName && !active.attempted &&
+                !active.followedAdWindow && windowId > active.windowId &&
+                active.rules.all { it.source == RuleSource.AUTOMATIC } &&
+                (dedicated || redirect || (landing && !active.redirected)) &&
+                clock.nowMs() - eventAgeMs >= active.startedAtMs) {
+                active.pendingScan?.cancel()
+                active.redirected = true
+                active.followedAdWindow = dedicated
+                active.windowId = windowId
+                latestSplashWindow[packageName] = windowId
+                active.activity = resolvedActivity
+                active.rules = active.rules.map { it.copy(activity = resolvedActivity) }
+                runScan(active)
+                return
+            }
             finishCancelled(active, RejectReason.STALE_WINDOW)
         }
 
@@ -279,10 +320,17 @@ class RecognitionEngine(
 
         if (packageName !in currentPolicy.allowedPackages) return
 
-        val pageRules = currentPolicy.rules.filter {
+        val exactRules = currentPolicy.rules.filter {
             it.enabled && it.packageName == packageName &&
                 resolveActivityName(it.packageName, it.activity) == resolvedActivity
         }
+        // Android may never expose the router's window. Only a manifest-verified,
+        // landing or dedicated splash-ad activity may start directly in that case.
+        val pageRules = if (exactRules.isEmpty() && (dedicated || landing)) {
+            currentPolicy.rules.filter {
+                it.enabled && it.packageName == packageName && it.source == RuleSource.AUTOMATIC
+            }.map { it.copy(activity = resolvedActivity) }
+        } else exactRules
         if (pageRules.isEmpty()) return
         if (windowId <= (latestSplashWindow[packageName] ?: -1L)) return
         // A launch seen during cooldown cannot become eligible via a later duplicate.
@@ -305,6 +353,7 @@ class RecognitionEngine(
             expectedIdentity = currentPolicy.verifiedApps[packageName],
             rules = pageRules
         )
+        created.followedAdWindow = dedicated
         session = created
         activeSessionId = created.id
         onSessionStarted(created.id, created.policyVersion)
@@ -312,7 +361,14 @@ class RecognitionEngine(
             delay(maxTimeoutMs - eventAgeMs)
             onDeadline(created.id)
         }
-        runScan(created)
+        // A launcher alias can dispatch its landing event before the active root switches.
+        // Yield to the real window, keeping the deadline measured from the first event.
+        if (landing && exactRules.isEmpty() && eventAgeMs < 180) {
+            created.pendingScan = scope.launch {
+                delay(180 - eventAgeMs)
+                runScan(created)
+            }
+        } else runScan(created)
     }
 
     fun onContentChanged(packageName: String, windowId: Long) {
@@ -320,16 +376,48 @@ class RecognitionEngine(
         if (confirmation != null) return
         val active = session ?: return
         if (active.packageName != packageName || active.windowId != windowId) {
+            // A queued content notification can precede its Activity event. It cannot
+            // authorize a scan. Every scheduled read checks the live window independently.
+            if (active.packageName == packageName && windowId >= 0 &&
+                active.rules.first().source == RuleSource.AUTOMATIC) return
             finishCancelled(active, RejectReason.STALE_WINDOW)
             return
         }
         if (!running || active.attempted) return
+        if (active.rules.first().source == RuleSource.AUTOMATIC && active.pendingScan?.isActive == true) return
         // Coalesce content changes: keep only the newest pending scan, never touch the deadline.
         active.pendingScan?.cancel()
         active.pendingScan = scope.launch {
             delay(config.contentDebounceMs)
             runScan(active)
         }
+    }
+
+    private fun retryAutomatic(active: Session, reason: RejectReason, elapsed: Long): Boolean {
+        if (active.rules.first().source != RuleSource.AUTOMATIC) return false
+        when (reason) {
+            RejectReason.INCOMPLETE_SCAN, RejectReason.NO_MATCH,
+            RejectReason.NOT_CLICKABLE, RejectReason.OUT_OF_REGION -> Unit
+            else -> return false
+        }
+        // Keep two reads for fresh verification and the live click target. Schedule
+        // from session start so a slow first tree doesn't add another full delay.
+        if (active.scans >= config.maxScansPerSession - 2) {
+            finishRejected(active, reason)
+        } else {
+            val next = when (active.scans) {
+                1 -> 180L
+                2 -> 600L
+                3 -> 1250L
+                4 -> 2300L
+                else -> 3900L
+            }
+            active.pendingScan = scope.launch {
+                delay((next - elapsed).coerceAtLeast(90L))
+                runScan(active)
+            }
+        }
+        return true
     }
 
     private fun runScan(active: Session) {
@@ -366,6 +454,7 @@ class RecognitionEngine(
             return
         }
 
+        if (markersObserved(active, outcome.nodes)) active.markerSeen = true
         val decision = matcher.decide(
             MatchInput(
                 packageName = active.packageName,
@@ -379,9 +468,10 @@ class RecognitionEngine(
         )
 
         when (decision) {
-            is Decision.Candidate -> verifyBeforeClick(active, outcome, elapsed)
+            is Decision.Candidate -> verifyBeforeClick(active, outcome, elapsed, decision)
             is Decision.Skip -> {
                 onScan(ScanReport(active.id, active.scans, 0, decision.reason, outcome.nodes.size, outcome.complete, elapsed))
+                if (retryAutomatic(active, decision.reason, elapsed)) return
                 when (decision.reason) {
                     // Retryable within the remaining window: wait for later content updates.
                     RejectReason.NO_MATCH,
@@ -391,9 +481,30 @@ class RecognitionEngine(
                             finishRejected(active, RejectReason.BUDGET_EXHAUSTED)
                         }
                     }
+                    // Real splash pages can create their window before the ad views are
+                    // attached. While the marker has never been observed, the page is still
+                    // loading: keep waiting for content updates (zero clicks are possible
+                    // because the matcher requires the marker before accepting a candidate).
+                    // Once the marker was seen, losing it means the page changed: stop.
+                    RejectReason.NOT_SPLASH_PAGE -> {
+                        if (active.markerSeen) {
+                            finishRejected(active, decision.reason)
+                        } else if (active.scans >= config.maxScansPerSession) {
+                            finishRejected(active, RejectReason.BUDGET_EXHAUSTED)
+                        }
+                    }
                     else -> finishRejected(active, decision.reason)
                 }
             }
+        }
+    }
+
+    /** Every distinct splash-page marker of the active rules is present exactly once. */
+    private fun markersObserved(active: Session, nodes: List<NodeSnapshot>): Boolean {
+        val markers = active.rules.mapNotNull { it.marker }.distinct()
+        if (markers.isEmpty()) return true
+        return markers.all { marker ->
+            nodes.count { it.viewId == marker.viewId && it.className == marker.className } == 1
         }
     }
 
@@ -403,7 +514,7 @@ class RecognitionEngine(
      * any event injected during the read (pause, policy update, disconnect, window change)
      * cancels the session and is observed through the session-token checks below.
      */
-    private fun verifyBeforeClick(active: Session, firstOutcome: ScanOutcome, elapsed: Long) {
+    private fun verifyBeforeClick(active: Session, firstOutcome: ScanOutcome, elapsed: Long, first: Decision.Candidate) {
         onScan(ScanReport(active.id, active.scans, 1, null, firstOutcome.nodes.size, firstOutcome.complete, elapsed))
         if (session !== active || active.finished || active.attempted) return
 
@@ -460,6 +571,7 @@ class RecognitionEngine(
         when (decision) {
             is Decision.Skip -> {
                 onVerification(VerificationReport(active.id, active.scans, false, decision.reason, verified.nodes.size, verifyElapsed))
+                if (retryAutomatic(active, decision.reason, verifyElapsed)) return
                 when (decision.reason) {
                     // The target moved / changed between recognition and execution. The stale locator
                     // is discarded; only a later content event may re-identify a stable target while
@@ -475,6 +587,11 @@ class RecognitionEngine(
                 }
             }
             is Decision.Candidate -> {
+                if (active.rules.first().source == RuleSource.AUTOMATIC &&
+                    (decision.ruleId != first.ruleId || decision.evidence != first.evidence)) {
+                    finishRejected(active, RejectReason.CONFLICT)
+                    return
+                }
                 onVerification(VerificationReport(active.id, active.scans, true, null, verified.nodes.size, verifyElapsed))
                 claimAndClick(active, currentPolicy, verified.nodes, verified.complete, windowBounds)
             }
@@ -545,7 +662,9 @@ class RecognitionEngine(
             bounds = claimDecision.locator.bounds,
             windowBounds = windowBounds,
             expectedIdentity = active.expectedIdentity,
-            marker = rule.marker
+            marker = rule.marker ?: claimDecision.evidence,
+            automatic = rule.source == RuleSource.AUTOMATIC,
+            byLabel = rule.byLabel
         )
         val result = try {
             clicker.click(request)
@@ -679,7 +798,10 @@ class RecognitionEngine(
     }
 
     private fun scan(active: Session): ScanOutcome = try {
-        scanner.scan(active.packageName, active.windowId, active.expectedIdentity)
+        if (active.rules.all { it.source == RuleSource.AUTOMATIC }) {
+            scanner.scanAutomatic(active.packageName, active.windowId, active.expectedIdentity,
+                active.startedAtMs + active.maxTimeoutMs)
+        } else scanner.scan(active.packageName, active.windowId, active.expectedIdentity)
     } catch (_: Exception) {
         ScanOutcome(nodes = emptyList(), complete = false, failed = true)
     }
@@ -730,7 +852,13 @@ class RecognitionEngine(
             session = null
             activeSessionId = null
         }
-        cooldownUntil[active.packageName] = clock.nowMs() + config.cooldownMs
+        val cooldown = clock.nowMs() + config.cooldownMs
+        cooldownUntil[active.packageName] = if (active.rules.first().source == RuleSource.AUTOMATIC) {
+            // An empty search already consumed the launch window. Do not add
+            // another three seconds of inactivity after every negative result.
+            val deadline = active.startedAtMs + active.maxTimeoutMs
+            if (active.attempted) maxOf(cooldown, deadline) else deadline
+        } else cooldown
     }
 
     private fun cancelJobsOnly(active: Session) {

@@ -62,7 +62,6 @@ fun SettingsRoute(
     onBack: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenImport: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenApps: () -> Unit
 ) {
@@ -135,16 +134,9 @@ fun SettingsRoute(
                 )
                 RowDivider()
                 NavRow(
-                    icon = Icons.Filled.Download,
-                    title = "离线导入规则",
-                    subtitle = "粘贴 JSON，整批校验后导入",
-                    onClick = onOpenImport
-                )
-                RowDivider()
-                NavRow(
                     icon = Icons.Filled.Delete,
                     title = "清空记录与统计",
-                    subtitle = "保留应用与规则设置",
+                    subtitle = "保留应用设置",
                     onClick = { showClear = true },
                     showChevron = false
                 )
@@ -180,7 +172,7 @@ fun SettingsRoute(
     if (showClear) {
         ConfirmDialog(
             title = "清空所有跳过记录？",
-            body = "首页和统计页的数字也会清零。应用和规则设置将保留。",
+            body = "首页和统计页的数字也会清零。应用设置将保留。",
             confirmText = "确认清空",
             danger = true,
             onConfirm = {

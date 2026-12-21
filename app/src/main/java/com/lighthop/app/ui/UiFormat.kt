@@ -1,18 +1,8 @@
 package com.lighthop.app.ui
 
 import com.lighthop.app.core.matcher.RejectReason
-import com.lighthop.app.core.matcher.RuleSource
-import com.lighthop.app.core.model.ControlType
-import com.lighthop.app.core.model.Region
 import com.lighthop.app.core.stats.StatsMath
-import com.lighthop.app.data.local.RuleEntity
-import com.lighthop.app.data.repository.ConfigRepository
 import java.time.ZoneId
-
-fun RuleEntity.sourceKind(): RuleSource =
-    RuleSource.entries.firstOrNull { it.name == source } ?: RuleSource.CUSTOM
-
-fun RuleEntity.regionSet(): Set<Region> = ConfigRepository.decodeRegions(regions)
 
 /** Human readable, fixed labels for rejection reasons (no page data involved). */
 fun RejectReason.label(): String = when (this) {
@@ -38,14 +28,6 @@ fun RejectReason.label(): String = when (this) {
     RejectReason.NO_POST_CONDITION -> "缺少成功确认条件，未计成功"
     RejectReason.ACTION_UNAVAILABLE -> "当前构建不提供点击"
 }
-
-fun RuleSource.label(): String = when (this) {
-    RuleSource.BUILTIN -> "内置"
-    RuleSource.CUSTOM -> "自定义"
-    RuleSource.CONFIRMED_GENERIC -> "通用已确认"
-}
-
-fun ControlType.typeLabel(): String = className.removePrefix("android.widget.")
 
 fun recordTimeText(
     occurredAtMs: Long,

@@ -90,7 +90,7 @@ class HomeScreenTest {
     }
 
     @Test
-    fun homeNavigation_mainFourPages_andGuideRefusalReturnsHome() {
+    fun homeNavigation_mainThreePages_andGuideRefusalReturnsHome() {
         runBlocking {
             graph.settings().setRecordingEnabled(true)
         }
@@ -99,25 +99,13 @@ class HomeScreenTest {
             waitForText("自动跳过")
             waitForText("需要开启无障碍服务")
             composeRule.onNodeWithText("开启服务").assertIsDisplayed()
-            // Fixed bottom navigation: 首页 / 应用 / 规则 / 统计.
             composeRule.onNodeWithText("首页").assertIsDisplayed()
             composeRule.onNodeWithText("应用").assertIsDisplayed()
-            composeRule.onNodeWithText("规则").assertIsDisplayed()
             composeRule.onNodeWithText("统计").assertIsDisplayed()
 
             composeRule.onNodeWithText("应用").performClick()
             waitForText("应用管理")
             waitForText("已开启", substring = true)
-
-            composeRule.onNodeWithText("规则").performClick()
-            waitForText("规则管理")
-            waitForText("条规则已启用", substring = true)
-            assertTrue(
-                composeRule.onAllNodesWithText("自定义", substring = true).fetchSemanticsNodes().isNotEmpty()
-            )
-            assertTrue(
-                composeRule.onAllNodesWithText("预设", substring = true).fetchSemanticsNodes().isNotEmpty()
-            )
 
             composeRule.onNodeWithText("统计").performClick()
             waitForText("跳过统计")

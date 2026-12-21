@@ -5,7 +5,6 @@ import com.lighthop.app.data.repository.ConfigRepository
 import com.lighthop.app.data.repository.DiagnosticsStore
 import com.lighthop.app.data.repository.InstallGuard
 import com.lighthop.app.data.repository.PolicyRuntime
-import com.lighthop.app.data.repository.PreviewController
 import com.lighthop.app.data.repository.SettingsRepository
 import com.lighthop.app.data.repository.StatsRepository
 import dagger.hilt.EntryPoint
@@ -22,7 +21,6 @@ interface DebugTestEntryPoint {
     fun config(): ConfigRepository
     fun runtime(): PolicyRuntime
     fun stats(): StatsRepository
-    fun preview(): PreviewController
     fun diagnostics(): DiagnosticsStore
     fun installGuard(): InstallGuard
 }

@@ -9,19 +9,39 @@
       "color": "#3264FA"
     },
     {
-      "id": "bilibili",
-      "name": "哔哩哔哩",
-      "packageName": "tv.danmaku.bili",
-      "monogram": "哔",
-      "color": "#FA739E"
+      "id": "zhihu",
+      "name": "知乎",
+      "packageName": "com.zhihu.android",
+      "monogram": "知",
+      "color": "#0066FF"
     },
     {
-      "id": "tieba",
-      "name": "百度贴吧",
-      "packageName": "com.baidu.tieba",
-      "monogram": "贴",
-      "color": "#187AF6"
+      "id": "anjuke",
+      "name": "安居客",
+      "packageName": "com.anjuke.android.app",
+      "monogram": "安",
+      "color": "#00B578"
     }
   ],
-  "rules": []
+  "rules": [
+    {
+      "id": "zhihu_launcher_skip",
+      "packageName": "com.zhihu.android",
+      "name": "开屏跳过",
+      "activity": ".app.ui.activity.LauncherActivity",
+      "viewId": "com.zhihu.android:id/btn_skip",
+      "type": "TextView",
+      "regions": ["TOP_RIGHT"],
+      "timeoutMs": 5000,
+      "adapterVersion": { "min": 40210, "max": 40210 },
+      "requireSelfSignature": false,
+      "signerSha256": "bd8450557cb3965c051f1611d4286a5f029b909cae3de757ec152d0563c3f7fa",
+      "postCondition": ".app.ui.activity.MainActivity",
+      "pageMarker": { "viewId": "com.zhihu.android:id/launch_ad_layout", "type": "android.widget.RelativeLayout" },
+      "evidence": "一加 Ace 5（Android 16）实测知乎 11.2.0（versionCode 40210）：LauncherActivity 开屏广告页中 btn_skip 为唯一可点击 TextView，位于右上角区域；launch_ad_layout 为该广告页唯一页面标记。点击后进入新窗口 MainActivity 并确认。无广告或断网冷启动时不显示开屏控件，LauncherActivity 随即切到 MainActivity，会话因窗口切换取消，零点击。",
+      "samples": [
+        { "region": "TOP_RIGHT", "note": "右上角跳过按钮，多次冷启动位置一致" }
+      ]
+    }
+  ]
 }

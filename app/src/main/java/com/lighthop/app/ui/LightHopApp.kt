@@ -45,9 +45,6 @@ import com.lighthop.app.ui.apps.AppsRoute
 import com.lighthop.app.ui.guide.ServiceGuideRoute
 import com.lighthop.app.ui.history.HistoryRoute
 import com.lighthop.app.ui.home.HomeRoute
-import com.lighthop.app.ui.rules.ImportRoute
-import com.lighthop.app.ui.rules.RuleEditorRoute
-import com.lighthop.app.ui.rules.RulesRoute
 import com.lighthop.app.ui.settings.PrivacyRoute
 import com.lighthop.app.ui.settings.SettingsRoute
 import com.lighthop.app.ui.stats.StatsRoute
@@ -56,24 +53,15 @@ import com.lighthop.app.ui.theme.LightHopPalette
 private object Routes {
     const val HOME = "home"
     const val APPS = "apps"
-    const val RULES = "rules"
     const val STATS = "stats"
     const val GUIDE = "guide"
     const val SETTINGS = "settings"
     const val PRIVACY = "privacy"
     const val HISTORY = "history"
-    const val IMPORT = "import"
     const val DETAIL = "detail/{pkg}"
-    const val EDITOR = "editor?ruleId={ruleId}&pkg={pkg}"
 
     fun detail(pkg: String): String = "detail/${Uri.encode(pkg)}"
 
-    fun editor(ruleId: String? = null, pkg: String? = null): String {
-        val parts = ArrayList<String>()
-        if (!ruleId.isNullOrBlank()) parts += "ruleId=${Uri.encode(ruleId)}"
-        if (!pkg.isNullOrBlank()) parts += "pkg=${Uri.encode(pkg)}"
-        return if (parts.isEmpty()) "editor" else "editor?" + parts.joinToString("&")
-    }
 }
 
 private data class BottomItem(val route: String, val label: String, val icon: ImageVector)
@@ -81,7 +69,6 @@ private data class BottomItem(val route: String, val label: String, val icon: Im
 private val BOTTOM_ITEMS = listOf(
     BottomItem(Routes.HOME, "首页", Icons.Filled.Home),
     BottomItem(Routes.APPS, "应用", Icons.Filled.Apps),
-    BottomItem(Routes.RULES, "规则", Icons.Filled.ListAlt),
     BottomItem(Routes.STATS, "统计", Icons.Filled.BarChart)
 )
 
@@ -165,13 +152,6 @@ fun LightHopApp() {
                     onOpenDetail = { pkg -> navController.navigate(Routes.detail(pkg)) }
                 )
             }
-            composable(Routes.RULES) {
-                RulesRoute(
-                    vm = vm,
-                    onOpenEditor = { ruleId, pkg -> navController.navigate(Routes.editor(ruleId, pkg)) },
-                    onOpenImport = { navController.navigate(Routes.IMPORT) }
-                )
-            }
             composable(Routes.STATS) {
                 StatsRoute(
                     vm = vm,
@@ -189,7 +169,6 @@ fun LightHopApp() {
                     onBack = { navController.popBackStack() },
                     onOpenGuide = { navController.navigate(Routes.GUIDE) },
                     onOpenHistory = { navController.navigate(Routes.HISTORY) },
-                    onOpenImport = { navController.navigate(Routes.IMPORT) },
                     onOpenPrivacy = { navController.navigate(Routes.PRIVACY) },
                     onOpenApps = { openTab(Routes.APPS) }
                 )
@@ -205,19 +184,6 @@ fun LightHopApp() {
                     onBack = { navController.popBackStack() }
                 )
             }
-            composable(Routes.IMPORT) {
-                ImportRoute(
-                    vm = vm,
-                    onImported = {
-                        // Import sits on top of the rules tab: pop back to it instead of
-                        // restoring the saved [rules, import] stack via openTab.
-                        if (!navController.popBackStack(Routes.RULES, inclusive = false)) {
-                            openTab(Routes.RULES)
-                        }
-                    },
-                    onBack = { navController.popBackStack() }
-                )
-            }
             composable(
                 route = Routes.DETAIL,
                 arguments = listOf(navArgument("pkg") { type = NavType.StringType })
@@ -227,28 +193,8 @@ fun LightHopApp() {
                     vm = vm,
                     packageName = pkg,
                     onBack = { navController.popBackStack() },
-                    onOpenEditor = { ruleId, packageName ->
-                        navController.navigate(Routes.editor(ruleId = ruleId, pkg = packageName))
-                    },
-                    onOpenNewRule = { packageName ->
-                        navController.navigate(Routes.editor(pkg = packageName))
-                    },
                     onOpenHistory = { navController.navigate(Routes.HISTORY) },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) }
-                )
-            }
-            composable(
-                route = Routes.EDITOR,
-                arguments = listOf(
-                    navArgument("ruleId") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("pkg") { type = NavType.StringType; defaultValue = "" }
-                )
-            ) { entry ->
-                RuleEditorRoute(
-                    vm = vm,
-                    ruleId = entry.arguments?.getString("ruleId")?.takeIf { it.isNotBlank() },
-                    packageNameArg = entry.arguments?.getString("pkg")?.takeIf { it.isNotBlank() },
-                    onBack = { navController.popBackStack() }
                 )
             }
         }

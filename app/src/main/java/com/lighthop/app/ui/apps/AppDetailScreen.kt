@@ -1,5 +1,6 @@
 package com.lighthop.app.ui.apps
 
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -22,10 +23,6 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -34,23 +31,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lighthop.app.core.stats.StatsMath
-import com.lighthop.app.core.rules.regionSummary
 import com.lighthop.app.ui.AppViewModel
 import com.lighthop.app.ui.components.AppTrailing
-import com.lighthop.app.ui.components.EmptyState
+import com.lighthop.app.ui.components.DialogBody
 import com.lighthop.app.ui.components.LhListCard
 import com.lighthop.app.ui.components.LhTopBar
 import com.lighthop.app.ui.components.MonogramTile
 import com.lighthop.app.ui.components.NoticeBanner
-import com.lighthop.app.ui.components.PreviewDialog
 import com.lighthop.app.ui.components.RecordNotice
-import com.lighthop.app.ui.components.RowDivider
-import com.lighthop.app.ui.components.RuleRowItem
 import com.lighthop.app.ui.components.SectionHeader
-import com.lighthop.app.ui.components.TextAction
 import com.lighthop.app.ui.label
-import com.lighthop.app.ui.regionSet
-import com.lighthop.app.ui.sourceKind
 import com.lighthop.app.ui.theme.LightHopPalette
 
 @Composable
@@ -58,16 +48,12 @@ fun AppDetailRoute(
     vm: AppViewModel,
     packageName: String,
     onBack: () -> Unit,
-    onOpenEditor: (ruleId: String, packageName: String) -> Unit,
-    onOpenNewRule: (packageName: String) -> Unit,
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val snapshot by vm.snapshot.collectAsStateWithLifecycle()
-    val rules by vm.rules.collectAsStateWithLifecycle()
     val stats by vm.statsUi.collectAsStateWithLifecycle()
     val lastReasons by vm.lastReasons.collectAsStateWithLifecycle()
-    var previewOpen by rememberSaveable(packageName) { mutableStateOf(false) }
 
     val info = snapshot.apps[packageName]
 
@@ -92,8 +78,6 @@ fun AppDetailRoute(
                 Spacer(Modifier.height(24.dp))
             } else {
                 val recording = snapshot.recordingEnabled
-                val service = snapshot.masterEnabled
-                val appRules = rules.filter { it.packageName == packageName }
 
                 LhListCard {
                     Row(
@@ -126,45 +110,20 @@ fun AppDetailRoute(
                         AppTrailing(
                             info = info,
                             onToggle = { checked -> vm.setAppEnabled(packageName, checked) },
-                            onPreview = { previewOpen = true }
                         )
                     }
                 }
 
-                SectionHeader(
-                    title = "跳过规则",
-                    trailing = {
-                        if (info.approval != null) {
-                            TextAction(text = "＋ 新增规则", onClick = { onOpenNewRule(packageName) })
-                        }
-                    }
-                )
-                if (appRules.isEmpty()) {
-                    EmptyState(
-                        text = if (info.approval == null) "尚无规则，请先预览并确认此应用" else "尚无规则，可在右上角新增"
-                    )
-                } else {
-                    LhListCard {
-                        appRules.forEachIndexed { index, entity ->
-                            if (index > 0) RowDivider()
-                            RuleRowItem(
-                                entity = entity,
-                                preset = null,
-                                subtitle = "${entity.sourceKind().label()} · ${regionSummary(entity.regionSet())}",
-                                onToggle = { checked -> vm.setRuleEnabled(entity.id, checked) },
-                                onClick = { onOpenEditor(entity.id, packageName) }
-                            )
-                        }
-                    }
-                }
+                SectionHeader(title = "自动检测")
+                DialogBody("启动后自动查找任意位置的跳过按钮。每次启动最多点击一次。")
 
                 val hint = when {
-                    info.approval == null && info.needsReverification ->
-                        "应用版本或签名已变化，请重新预览确认；旧的确认不会沿用。"
-                    info.approval == null -> "仅支持只读预览模拟，不会自动点击。"
-                    !info.selected -> "此应用已关闭，保留规则设置。"
-                    info.enabledRuleCount == 0 -> "请至少启用一条规则。"
-                    !snapshot.masterEnabled -> "自动跳过尚未运行。"
+                    !info.installed -> "无法核对安装信息，请检查应用是否已安装。"
+                    info.needsReverification -> "当前版本或签名不在适配范围内，暂不执行。"
+                    !info.approved && !info.canDetectAutomatically -> "无法安全核对桌面入口，暂不支持自动检测。"
+                    !info.selected -> "此应用已关闭，可随时重新开启。"
+                    !info.covered -> "暂时无法检测，请检查应用版本。"
+                    !snapshot.masterEnabled -> "请在首页开启无障碍服务和自动跳过。"
                     else -> "只在指定启动页检测，每次启动最多点击一次。"
                 }
                 Text(
@@ -241,7 +200,5 @@ fun AppDetailRoute(
         }
     }
 
-    if (previewOpen) {
-        PreviewDialog(vm = vm, packageName = packageName, onDismiss = { previewOpen = false })
-    }
+
 }
