@@ -1,7 +1,11 @@
 package com.lighthop.app.ui
 
 import android.net.Uri
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -13,8 +17,6 @@ import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -25,7 +27,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,22 +51,22 @@ import com.lighthop.app.ui.history.HistoryRoute
 import com.lighthop.app.ui.home.HomeRoute
 import com.lighthop.app.ui.settings.PrivacyRoute
 import com.lighthop.app.ui.settings.SettingsRoute
+import com.lighthop.app.ui.settings.SupportRoute
 import com.lighthop.app.ui.stats.StatsRoute
 import com.lighthop.app.ui.theme.LightHopPalette
 
 private object Routes {
-import com.lighthop.app.ui.settings.SupportRoute
     const val HOME = "home"
     const val APPS = "apps"
     const val STATS = "stats"
     const val GUIDE = "guide"
     const val SETTINGS = "settings"
     const val PRIVACY = "privacy"
+    const val SUPPORT = "support"
     const val HISTORY = "history"
     const val DETAIL = "detail/{pkg}"
 
     fun detail(pkg: String): String = "detail/${Uri.encode(pkg)}"
-    const val SUPPORT = "support"
 
 }
 
@@ -172,20 +176,20 @@ fun LightHopApp() {
                     onOpenGuide = { navController.navigate(Routes.GUIDE) },
                     onOpenHistory = { navController.navigate(Routes.HISTORY) },
                     onOpenPrivacy = { navController.navigate(Routes.PRIVACY) },
+                    onOpenSupport = { navController.navigate(Routes.SUPPORT) },
                     onOpenApps = { openTab(Routes.APPS) }
                 )
             }
             composable(Routes.PRIVACY) {
-                    onOpenSupport = { navController.navigate(Routes.SUPPORT) },
                 PrivacyRoute(onBack = { navController.popBackStack() })
+            }
+            composable(Routes.SUPPORT) {
+                SupportRoute(onBack = { navController.popBackStack() })
             }
             composable(Routes.HISTORY) {
                 HistoryRoute(
                     vm = vm,
                     onOpenDetail = { pkg -> navController.navigate(Routes.detail(pkg)) },
-            composable(Routes.SUPPORT) {
-                SupportRoute(onBack = { navController.popBackStack() })
-            }
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onBack = { navController.popBackStack() }
                 )
@@ -217,19 +221,21 @@ private fun LightHopBottomBar(currentRoute: String?, onSelect: (String) -> Unit)
         ) {
             BOTTOM_ITEMS.forEach { item ->
                 val selected = currentRoute == item.route
-                NavigationBarItem(
-                    selected = selected,
-                    onClick = { onSelect(item.route) },
-                    icon = { Icon(imageVector = item.icon, contentDescription = null) },
-                    label = { Text(text = item.label, fontSize = 12.sp) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = LightHopPalette.Primary,
-                        selectedTextColor = LightHopPalette.Primary,
-                        indicatorColor = LightHopPalette.Tint,
-                        unselectedIconColor = LightHopPalette.Muted,
-                        unselectedTextColor = LightHopPalette.Muted
-                    )
-                )
+                val tint = if (selected) LightHopPalette.Primary else LightHopPalette.Muted
+                Column(
+                    modifier = Modifier.weight(1f).heightIn(min = 80.dp)
+                        .selectable(
+                            selected = selected,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Tab
+                        ) { onSelect(item.route) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+                ) {
+                    Icon(imageVector = item.icon, contentDescription = null, tint = tint)
+                    Text(text = item.label, fontSize = 12.sp, color = tint)
+                }
             }
         }
     }
