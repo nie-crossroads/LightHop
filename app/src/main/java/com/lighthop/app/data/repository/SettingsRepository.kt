@@ -17,7 +17,8 @@ data class AppSettings(
     val masterEnabled: Boolean = false,
     val recordingEnabled: Boolean = false,
     val guideSeenVersion: Int = 0,
-    val installGeneration: String? = null
+    val installGeneration: String? = null,
+    val databaseBound: Boolean = false
 )
 
 /**
@@ -34,6 +35,7 @@ class SettingsRepository @Inject constructor(
         val RECORDING = booleanPreferencesKey("recording_enabled")
         val GUIDE = intPreferencesKey("guide_seen_version")
         val INSTALL = stringPreferencesKey("install_generation")
+        val DATABASE_BOUND = booleanPreferencesKey("database_bound")
     }
 
     val flow: Flow<AppSettings> = dataStore.data.map { prefs ->
@@ -41,7 +43,8 @@ class SettingsRepository @Inject constructor(
             masterEnabled = prefs[Keys.MASTER] ?: false,
             recordingEnabled = prefs[Keys.RECORDING] ?: false,
             guideSeenVersion = prefs[Keys.GUIDE] ?: 0,
-            installGeneration = prefs[Keys.INSTALL]
+            installGeneration = prefs[Keys.INSTALL],
+            databaseBound = prefs[Keys.DATABASE_BOUND] ?: false
         )
     }
 
@@ -59,8 +62,8 @@ class SettingsRepository @Inject constructor(
         dataStore.edit { it[Keys.GUIDE] = maxOf(it[Keys.GUIDE] ?: 0, version) }
     }
 
-    suspend fun setInstallGeneration(marker: String) {
-        dataStore.edit { it[Keys.INSTALL] = marker }
+    suspend fun markDatabaseBound() {
+        dataStore.edit { it[Keys.DATABASE_BOUND] = true }
     }
 
     /** Wipes every setting back to defaults while keeping the new install-generation marker. */
@@ -68,6 +71,7 @@ class SettingsRepository @Inject constructor(
         dataStore.edit { prefs ->
             prefs.clear()
             prefs[Keys.INSTALL] = marker
+            prefs[Keys.DATABASE_BOUND] = true
         }
     }
 

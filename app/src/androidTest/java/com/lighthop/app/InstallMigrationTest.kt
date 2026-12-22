@@ -1,6 +1,10 @@
 package com.lighthop.app
 
 import androidx.room.Room
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lighthop.app.config.DebugTargets
@@ -10,8 +14,10 @@ import com.lighthop.app.core.rules.BuiltinCatalog
 import com.lighthop.app.data.SystemAppClock
 import com.lighthop.app.data.local.AppPolicyEntity
 import com.lighthop.app.data.local.LightHopDatabase
+import com.lighthop.app.data.local.InstallStateEntity
 import com.lighthop.app.data.local.RuleEntity
 import com.lighthop.app.data.repository.ConfigRepository
+import com.lighthop.app.data.repository.SettingsRepository
 import com.lighthop.app.debug.TestGraph
 import java.util.UUID
 import kotlinx.coroutines.flow.first
@@ -57,6 +63,7 @@ class InstallMigrationTest {
             graph.settings().setMasterEnabled(false)
             graph.settings().setRecordingEnabled(false)
             graph.stats().clearAll()
+            graph.database().manualAppDao().clear()
         }
     }
 
@@ -82,14 +89,13 @@ class InstallMigrationTest {
         assertFalse("master switch must reset off", after.masterEnabled)
         assertFalse("recording must reset off", after.recordingEnabled)
         assertEquals(0, after.guideSeenVersion)
-        assertEquals(newMarker, after.installGeneration)
-        assertEquals(newMarker, graph.installGuard().markerFile.readText().trim())
+        assertFalse(newMarker == after.installGeneration)
+        assertEquals(after.installGeneration, graph.installGuard().markerFile.readText().trim())
         assertTrue(config.getSelections().isEmpty())
         assertTrue(stats.records.first().isEmpty())
         assertTrue(stats.dailyCounts.first().isEmpty())
         assertEquals(0L, stats.olderTotal.first()?.count ?: 0L)
         val rules = config.getStoredRules()
-        assertEquals(builtinCount, rules.size)
         assertEquals(builtinCount, rules.size)
     }
 
@@ -108,6 +114,97 @@ class InstallMigrationTest {
         val regenerated = markerFile.readText().trim()
         assertTrue(regenerated.isNotEmpty())
         assertEquals(regenerated, graph.settings().snapshot().installGeneration)
+    }
+
+    @Test
+    fun databaseOnlyRestoreWithStaleGeneration_isWiped() = runBlocking {
+        val settings = graph.settings()
+        val config = graph.config()
+        val stats = graph.stats()
+        settings.setMasterEnabled(true)
+        settings.setRecordingEnabled(true)
+        config.setAppEnabled(targetPackage, true)
+        assertTrue(stats.recordConfirmed("db-only-session", targetPackage, "testapp_splash_skip_any", System.currentTimeMillis()))
+        val currentMarker = checkNotNull(settings.snapshot().installGeneration)
+        // Simulate only the database being restored from an older install while preferences and
+        // the no-backup marker still belong to this one.
+        graph.database().installStateDao().upsert(InstallStateEntity(generation = "older-install-" + UUID.randomUUID()))
+
+        graph.installGuard().ensureInitialized()
+
+        val after = settings.snapshot()
+        assertFalse(after.masterEnabled)
+        assertFalse(after.recordingEnabled)
+        assertTrue(config.getSelections().isEmpty())
+        assertTrue(stats.records.first().isEmpty())
+        assertFalse(currentMarker == after.installGeneration)
+        assertEquals(after.installGeneration, graph.database().installStateDao().get()?.generation)
+    }
+
+    @Test
+    fun databaseResidueWithoutMarkerOrStoredGeneration_isWiped() = runBlocking {
+        val settings = graph.settings()
+        val config = graph.config()
+        val stats = graph.stats()
+        settings.setMasterEnabled(true)
+        settings.setRecordingEnabled(true)
+        config.setAppEnabled(targetPackage, true)
+        assertTrue(config.addManualApp("com.example.p5fixture", "P5 虚构应用") is com.lighthop.app.data.repository.AddTargetResult.Added)
+        assertTrue(stats.recordConfirmed("both-missing", targetPackage, "testapp_splash_skip_any", System.currentTimeMillis()))
+
+        // Simulate the state left by a partial restore that brings the database but neither
+        // preferences nor the no-backup marker: the old guard treated this as a fresh install.
+        assertTrue(graph.installGuard().markerFile.delete())
+        forgetStoredInstallGeneration(settings)
+        graph.installGuard().ensureInitialized()
+
+        val after = settings.snapshot()
+        assertTrue(graph.installGuard().markerFile.exists())
+        val regenerated = graph.installGuard().markerFile.readText().trim()
+        assertTrue(regenerated.isNotEmpty())
+        assertEquals(regenerated, after.installGeneration)
+        assertEquals(regenerated, graph.database().installStateDao().get()?.generation)
+        assertFalse(after.masterEnabled)
+        assertFalse(after.recordingEnabled)
+        assertTrue(config.getSelections().isEmpty())
+        assertTrue(config.manualAppsFlow.first().isEmpty())
+        assertTrue(stats.records.first().isEmpty())
+    }
+
+    @Test
+    fun legacyDatabaseWithoutGeneration_adoptsMarkerAndKeepsUserData() = runBlocking {
+        val settings = graph.settings()
+        val marker = checkNotNull(settings.snapshot().installGeneration)
+        settings.setMasterEnabled(true)
+        graph.config().setAppEnabled(targetPackage, true)
+        val field = SettingsRepository::class.java.getDeclaredField("dataStore")
+        field.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val store = field.get(settings) as DataStore<Preferences>
+        store.edit { it.remove(androidx.datastore.preferences.core.booleanPreferencesKey("database_bound")) }
+        val sql = graph.database().openHelper.writableDatabase
+        sql.execSQL("DROP TABLE install_state")
+        LightHopDatabase.MIGRATION_2_3.migrate(sql)
+
+        graph.installGuard().ensureInitialized()
+
+        assertTrue("normal in-place upgrade must keep the master switch", settings.snapshot().masterEnabled)
+        assertTrue(graph.config().getSelections().any { it.packageName == targetPackage && it.enabled })
+        assertEquals(marker, graph.database().installStateDao().get()?.generation)
+    }
+
+    @Test
+    fun missingGenerationOrRepeatedUpgrade_resetsPermissions() = runBlocking {
+        val dao = graph.database().installStateDao()
+        repeat(2) { attempt ->
+            graph.settings().setMasterEnabled(true)
+            graph.config().setAppEnabled(targetPackage, true)
+            if (attempt == 0) dao.clear()
+            else dao.upsert(InstallStateEntity(generation = LightHopDatabase.LEGACY_PENDING))
+            graph.installGuard().ensureInitialized()
+            assertFalse(graph.settings().snapshot().masterEnabled)
+            assertTrue(graph.config().getSelections().isEmpty())
+        }
     }
 
     @Test
@@ -159,5 +256,17 @@ class InstallMigrationTest {
             graph.settings().setMasterEnabled(false)
             graph.config().setAppEnabled(targetPackage, false)
         }
+    }
+
+    /**
+     * Removes only the preferences generation while keeping the active DataStore file and all
+     * database rows. This is a test-only way to simulate a partial restore of another source.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun forgetStoredInstallGeneration(settings: SettingsRepository) {
+        val field = SettingsRepository::class.java.getDeclaredField("dataStore")
+        field.isAccessible = true
+        val store = field.get(settings) as DataStore<Preferences>
+        store.edit { it.remove(stringPreferencesKey("install_generation")) }
     }
 }

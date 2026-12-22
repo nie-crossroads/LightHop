@@ -51,6 +51,7 @@ import com.lighthop.app.ui.stats.StatsRoute
 import com.lighthop.app.ui.theme.LightHopPalette
 
 private object Routes {
+import com.lighthop.app.ui.settings.SupportRoute
     const val HOME = "home"
     const val APPS = "apps"
     const val STATS = "stats"
@@ -61,6 +62,7 @@ private object Routes {
     const val DETAIL = "detail/{pkg}"
 
     fun detail(pkg: String): String = "detail/${Uri.encode(pkg)}"
+    const val SUPPORT = "support"
 
 }
 
@@ -174,12 +176,16 @@ fun LightHopApp() {
                 )
             }
             composable(Routes.PRIVACY) {
+                    onOpenSupport = { navController.navigate(Routes.SUPPORT) },
                 PrivacyRoute(onBack = { navController.popBackStack() })
             }
             composable(Routes.HISTORY) {
                 HistoryRoute(
                     vm = vm,
                     onOpenDetail = { pkg -> navController.navigate(Routes.detail(pkg)) },
+            composable(Routes.SUPPORT) {
+                SupportRoute(onBack = { navController.popBackStack() })
+            }
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onBack = { navController.popBackStack() }
                 )

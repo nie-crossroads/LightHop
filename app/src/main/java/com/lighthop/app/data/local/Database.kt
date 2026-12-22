@@ -70,6 +70,28 @@ data class ManualAppEntity(
     val addedAtMs: Long
 )
 
+/**
+ * Install generation copied into the database so a database restored on its own cannot be
+ * mistaken for the current install's data. The no-backup marker remains the primary evidence.
+ */
+@Entity(tableName = "install_state")
+data class InstallStateEntity(
+    @PrimaryKey val id: Int = 0,
+    val generation: String
+)
+
+@Dao
+interface InstallStateDao {
+    @Query("SELECT * FROM install_state WHERE id = 0 LIMIT 1")
+    suspend fun get(): InstallStateEntity?
+
+    @Upsert
+    suspend fun upsert(row: InstallStateEntity)
+
+    @Query("DELETE FROM install_state")
+    suspend fun clear()
+}
+
 @Dao
 interface AppPolicyDao {
     @Query("SELECT * FROM app_policy")
@@ -182,9 +204,10 @@ interface StatsDao {
         SkipRecordEntity::class,
         DailyCountEntity::class,
         OlderTotalEntity::class,
-        ManualAppEntity::class
+        ManualAppEntity::class,
+        InstallStateEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class LightHopDatabase : RoomDatabase() {
@@ -192,6 +215,7 @@ abstract class LightHopDatabase : RoomDatabase() {
     abstract fun ruleDao(): RuleDao
     abstract fun statsDao(): StatsDao
     abstract fun manualAppDao(): ManualAppDao
+    abstract fun installStateDao(): InstallStateDao
 
     companion object {
         const val NAME = "lighthop.db"
@@ -199,6 +223,17 @@ abstract class LightHopDatabase : RoomDatabase() {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 // Existing selections never acquire automatic detection during an update.
                 db.execSQL("ALTER TABLE app_policy ADD COLUMN automaticLauncher TEXT")
+            }
+        }
+        const val LEGACY_PENDING = "pending-v2-upgrade"
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                // The first rc8 launch adopts the current no-backup marker into this table.
+                db.execSQL(
+                    "CREATE TABLE `install_state` " +
+                        "(`id` INTEGER NOT NULL, `generation` TEXT NOT NULL, PRIMARY KEY(`id`))"
+                )
+                db.execSQL("INSERT INTO install_state (id, generation) VALUES (0, ?)", arrayOf(LEGACY_PENDING))
             }
         }
     }

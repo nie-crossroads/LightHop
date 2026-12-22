@@ -63,6 +63,7 @@ fun SettingsRoute(
     onOpenGuide: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenPrivacy: () -> Unit,
+    onOpenSupport: () -> Unit,
     onOpenApps: () -> Unit
 ) {
     val snapshot by vm.snapshot.collectAsStateWithLifecycle()
@@ -156,6 +157,13 @@ fun SettingsRoute(
                     title = "隐私说明",
                     subtitle = "读取范围、记录与删除边界",
                     onClick = onOpenPrivacy
+                )
+                RowDivider()
+                NavRow(
+                    icon = Icons.Filled.Info,
+                    title = "支持范围与回退",
+                    subtitle = "已验证设备、已知限制与停用方法",
+                    onClick = onOpenSupport
                 )
                 RowDivider()
                 NavRow(

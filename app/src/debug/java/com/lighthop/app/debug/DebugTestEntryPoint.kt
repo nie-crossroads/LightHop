@@ -7,6 +7,7 @@ import com.lighthop.app.data.repository.InstallGuard
 import com.lighthop.app.data.repository.PolicyRuntime
 import com.lighthop.app.data.repository.SettingsRepository
 import com.lighthop.app.data.repository.StatsRepository
+import com.lighthop.app.data.local.LightHopDatabase
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -23,6 +24,7 @@ interface DebugTestEntryPoint {
     fun stats(): StatsRepository
     fun diagnostics(): DiagnosticsStore
     fun installGuard(): InstallGuard
+    fun database(): LightHopDatabase
 }
 
 object TestGraph {

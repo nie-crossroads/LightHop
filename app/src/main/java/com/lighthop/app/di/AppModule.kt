@@ -2,7 +2,9 @@ package com.lighthop.app.di
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import com.lighthop.app.config.BuildExtraCatalog
@@ -38,7 +40,7 @@ object AppModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): LightHopDatabase =
         Room.databaseBuilder(context, LightHopDatabase::class.java, LightHopDatabase.NAME)
-            .addMigrations(LightHopDatabase.MIGRATION_1_2).build()
+            .addMigrations(LightHopDatabase.MIGRATION_1_2, LightHopDatabase.MIGRATION_2_3).build()
 
     @Provides
     fun providePolicyDao(db: LightHopDatabase): AppPolicyDao = db.appPolicyDao()
@@ -55,7 +57,11 @@ object AppModule {
     @Provides
     @Singleton
     fun provideDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
-        androidx.datastore.preferences.core.PreferenceDataStoreFactory.create {
+        androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(
+            // A damaged preferences file is not trusted: it becomes an empty document, then
+            // InstallGuard sees a missing generation and wipes restored or residual data.
+            corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+        ) {
             context.preferencesDataStoreFile("light_hop_settings")
         }
 
