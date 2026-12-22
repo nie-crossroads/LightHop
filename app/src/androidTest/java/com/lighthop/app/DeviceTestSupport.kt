@@ -8,7 +8,7 @@ import java.io.FileInputStream
 /** Shell + waiting helpers shared by instrumented tests. */
 object DeviceTestSupport {
     const val SERVICE_COMPONENT =
-        "com.lighthop.app/com.lighthop.app.core.accessibility.LightHopAccessibilityService"
+        BuildConfig.APPLICATION_ID + "/com.lighthop.app.core.accessibility.LightHopAccessibilityService"
 
     /**
      * By default the test UiAutomation suppresses other accessibility services (the system
@@ -37,15 +37,39 @@ object DeviceTestSupport {
     }
 
     fun enableAccessibilityService() {
-        if (currentEnabledServices() == SERVICE_COMPONENT) return
-        shell("settings put secure enabled_accessibility_services $SERVICE_COMPONENT")
+        val alreadyEnabled = currentEnabledServices() == SERVICE_COMPONENT &&
+            currentAccessibilityEnabled() == "1"
+        if (!alreadyEnabled) {
+            shell("settings put secure enabled_accessibility_services $SERVICE_COMPONENT")
+            // Writing only the component list can leave accessibility_enabled at 0 after an
+            // earlier disable, so the system never binds the service. Set both values.
+            shell("settings put secure accessibility_enabled 1")
+        }
     }
 
     fun disableAccessibilityService() {
         val services = currentEnabledServices()
-        if (services.isEmpty() || services == "null") return
-        // UiAutomation passes quotes literally. Delete the isolated test entry instead.
-        shell("settings delete secure enabled_accessibility_services")
+        if (!services.isEmpty() && services != "null") {
+            // UiAutomation passes quotes literally. Delete the isolated test entry instead.
+            shell("settings delete secure enabled_accessibility_services")
+        }
+        if (currentAccessibilityEnabled() != "0") {
+            shell("settings put secure accessibility_enabled 0")
+        }
+    }
+
+    /**
+     * Instrumentation start/stop force-stops the target app. If its accessibility service was
+     * bound in that process, ColorOS keeps a crashed-service mark even after the same settings
+     * values are written again. Removing the isolated entry and re-adding it clears that mark.
+     * Only call this when no connection exists or a test explicitly expects a disconnect.
+     */
+    fun rebindAccessibilityService() {
+        if (currentEnabledServices() == SERVICE_COMPONENT) {
+            disableAccessibilityService()
+            android.os.SystemClock.sleep(500)
+        }
+        enableAccessibilityService()
     }
 
     fun currentEnabledServices(): String =
@@ -60,6 +84,7 @@ object DeviceTestSupport {
             disableAccessibilityService()
         } else {
             shell("settings put secure enabled_accessibility_services $services")
+            shell("settings put secure accessibility_enabled 1")
         }
     }
 

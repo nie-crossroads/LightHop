@@ -101,7 +101,7 @@ class SplashActivity : Activity() {
             }
             ContextCompat.registerReceiver(
                 this, receiver, IntentFilter("$packageName.MOVE"),
-                "com.lighthop.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION", null,
+                "${BuildConfig.RESULT_PACKAGE}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION", null,
                 ContextCompat.RECEIVER_EXPORTED
             )
             moveReceiver = receiver
@@ -152,7 +152,7 @@ class SplashActivity : Activity() {
         checkSent = true
         sendBroadcast(
             Intent("com.lighthop.testapp.SPLASH_CHECK")
-                .setPackage("com.lighthop.app")
+                .setPackage(BuildConfig.RESULT_PACKAGE)
                 .putExtra("splashCheck", checkToken)
                 .putExtra("presses", skipPresses)
                 .putExtra("foreground", hasWindowFocus() && !isFinishing && !isDestroyed)

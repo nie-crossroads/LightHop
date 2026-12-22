@@ -23,6 +23,7 @@ android {
 
     buildTypes {
         debug {
+            if (providers.gradleProperty("isolatedP5").orNull == "true") applicationIdSuffix = ".p5check"
             isMinifyEnabled = false
         }
         release {

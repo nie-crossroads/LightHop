@@ -10,7 +10,7 @@ internal fun Activity.reportNegativeCheck(presses: () -> Int) {
     window.decorView.postDelayed({
         sendBroadcast(
             Intent("com.lighthop.testapp.SPLASH_CHECK")
-                .setPackage("com.lighthop.app")
+                .setPackage(BuildConfig.RESULT_PACKAGE)
                 .putExtra("splashCheck", token)
                 .putExtra("presses", presses())
                 .putExtra("foreground", hasWindowFocus() && !isFinishing && !isDestroyed)

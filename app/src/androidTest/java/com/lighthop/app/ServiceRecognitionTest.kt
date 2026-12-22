@@ -14,11 +14,16 @@ import com.lighthop.app.core.accessibility.ServiceHandle
 import com.lighthop.app.core.diagnostics.ProbeState
 import com.lighthop.app.core.diagnostics.RecognitionProbe
 import com.lighthop.app.core.matcher.RejectReason
+import com.lighthop.app.core.matcher.resolveActivityName
+import com.lighthop.app.core.model.AppIdentity
 import com.lighthop.app.core.model.Region
+import com.lighthop.app.core.rules.AutomaticSkip
+import com.lighthop.app.data.AndroidAppInfoProvider
 import com.lighthop.app.debug.RecognitionTestHooks
 import com.lighthop.app.debug.TestGraph
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -88,7 +93,7 @@ class ServiceRecognitionTest {
             if (hostScenario == null) {
                 hostScenario = ActivityScenario.launch(MainActivity::class.java)
             }
-            DeviceTestSupport.enableAccessibilityService()
+            DeviceTestSupport.rebindAccessibilityService()
             val connected = DeviceTestSupport.waitUntil(15_000) { DeviceTestSupport.isConnected() }
             if (!connected) {
                 fail(
@@ -557,6 +562,70 @@ class ServiceRecognitionTest {
         }
     }
 
+    /** Uses the non-persisted generic-label rules for the controlled splash page. */
+    private fun withAutomaticLabelPolicy(check: () -> Unit) {
+        val context = instrumentation.targetContext
+        val info = requireNotNull(AndroidAppInfoProvider(context).readTarget(targetPackage))
+        val base = DebugTargets.buildPolicy(context)
+        val automatic = base.copy(
+            version = base.version + 1,
+            allowedPackages = setOf(targetPackage),
+            rules = AutomaticSkip.rules(info),
+            verifiedApps = mapOf(targetPackage to AppIdentity(info.versionCode, info.signatureHash)),
+            confirmedContentActivities = mapOf(
+                targetPackage to resolveActivityName(targetPackage, ".ContentActivity")
+            )
+        )
+        instrumentation.runOnMainSync {
+            checkNotNull(ServiceHandle.active?.engineForTests()).updatePolicy(automatic)
+        }
+        try {
+            check()
+        } finally {
+            restoreRuntimePolicy()
+        }
+    }
+
+    @Test
+    fun t37_genericLabelRecognition_storesNoForbiddenFieldSentinelInPrivateData() {
+        val graph = TestGraph.of(instrumentation.targetContext)
+        runBlocking {
+            graph.stats().clearAll()
+            graph.settings().setRecordingEnabled(true)
+        }
+        assertTrue(
+            "recording flag was not applied to the runtime snapshot",
+            DeviceTestSupport.waitUntil(3000) { graph.runtime().snapshot.value.recordingEnabled }
+        )
+        withAutomaticLabelPolicy {
+            assertPositiveOnce(pos = "TOP_RIGHT", token = 910_000L)
+        }
+        val records = runBlocking { graph.stats().records.first() }
+        val record = requireNotNull(records.singleOrNull { it.ruleId.startsWith("automatic_label_") }) {
+            "generic label path was not recorded"
+        }
+        assertEquals(targetPackage, record.packageName)
+
+        val sentinel = "LH_FORBIDDEN_SENTINEL_7f3a9c2e".toByteArray()
+        fun contains(haystack: ByteArray, needle: ByteArray): Boolean {
+            if (needle.isEmpty() || haystack.size < needle.size) return false
+            outer@ for (i in 0..haystack.size - needle.size) {
+                for (j in needle.indices) if (haystack[i + j] != needle[j]) continue@outer
+                return true
+            }
+            return false
+        }
+        val context = instrumentation.targetContext
+        val leaks = context.dataDir.walkTopDown()
+            .filter { it.isFile && it.length() <= 16L * 1024 * 1024 }
+            .filter { contains(it.readBytes(), sentinel) }
+            .map { it.relativeTo(context.dataDir).path }
+            .toList()
+        assertTrue("forbidden-field sentinel leaked into private files: $leaks", leaks.isEmpty())
+        SystemClock.sleep(150)
+        assertTrue("recording toggle must not cause another click", RecognitionProbe.state.value.actionsSubmitted == 1)
+    }
+
     @Test
     fun staleInstalledIdentity_stopsBeforeProjectingTheWindow() {
         val policy = DebugTargets.buildPolicy(instrumentation.targetContext)
@@ -623,8 +692,16 @@ class ServiceRecognitionTest {
 
     @Test
     fun unconfirmed_acceptedClickWithoutPageChange_timesOut_noSuccess() {
+        val graph = TestGraph.of(instrumentation.targetContext)
+        fun counts() = runBlocking {
+            graph.stats().records.first().count { it.packageName == targetPackage } to
+                graph.stats().dailyCounts.first().filter { it.packageName == targetPackage }.sumOf { it.count }
+        }
+        val baseline = counts()
         val inbox = TokenInbox(instrumentation.targetContext, "com.lighthop.testapp.SPLASH_CHECK")
         try {
+            runBlocking { graph.settings().setRecordingEnabled(true) }
+            assertTrue(DeviceTestSupport.waitUntil(3000) { graph.runtime().snapshot.value.recordingEnabled })
             val before = RecognitionProbe.state.value
             val token = SystemClock.elapsedRealtimeNanos()
             launchTestApp("SplashActivity", pos = "LEFT_LOW", target = "STAY", splashCheck = token)
@@ -640,8 +717,11 @@ class ServiceRecognitionTest {
             SystemClock.sleep(500)
             assertEquals(before.actionsSubmitted + 1, RecognitionProbe.state.value.actionsSubmitted)
             assertEquals(before.actionsConfirmed, RecognitionProbe.state.value.actionsConfirmed)
+            // The system accepted the click, even though this fixture deliberately stayed put.
+            assertEquals((baseline.first + 1) to (baseline.second + 1), counts())
         } finally {
             inbox.close()
+            runBlocking { graph.settings().setRecordingEnabled(false) }
         }
     }
 

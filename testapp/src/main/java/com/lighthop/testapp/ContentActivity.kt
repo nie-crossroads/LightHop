@@ -25,7 +25,7 @@ class ContentActivity : Activity() {
         if (check > 0L) {
             sendBroadcast(
                 Intent(ACTION_CONTENT_OPENED)
-                    .setPackage("com.lighthop.app")
+                    .setPackage(BuildConfig.RESULT_PACKAGE)
                     .putExtra("contentCheck", check)
                     .putExtra("openedBySkip", intent.getBooleanExtra(EXTRA_OPENED_BY_SKIP, false))
                     .putExtra("skipPresses", intent.getIntExtra(EXTRA_SKIP_PRESSES, -1))

@@ -6,4 +6,7 @@
     <string name="fixture_moved">已移动</string>
     <string name="fixture_content">正文</string>
     <string name="fixture_tick">更新 %1$d</string>
+    <!-- Deliberately placed in forbidden node fields (contentDescription / hint). The
+         accessibility pipeline must never read or persist this controlled sentinel. -->
+    <string name="fixture_forbidden_sentinel">LH_FORBIDDEN_SENTINEL_7f3a9c2e</string>
 </resources>
