@@ -64,16 +64,16 @@ class DataLayerTest {
         settings.setRecordingEnabled(true)
         val now = System.currentTimeMillis()
 
-        assertTrue(stats.recordConfirmed("sess-1", targetPackage, "testapp_splash_skip_any", now))
+        assertTrue(stats.recordAcceptedClick("sess-1", targetPackage, "testapp_splash_skip_any", now))
         // A duplicate confirmation for the same session must not add another record or count.
-        stats.recordConfirmed("sess-1", targetPackage, "testapp_splash_skip_any", now + 10)
+        stats.recordAcceptedClick("sess-1", targetPackage, "testapp_splash_skip_any", now + 10)
         assertEquals(1, stats.records.first().size)
         assertEquals(1, stats.dailyCounts.first().single().count)
         assertEquals("sess-1", stats.records.first().single().sessionId)
 
         // Stop recording: history stays readable, but a new confirmed result writes nothing.
         settings.setRecordingEnabled(false)
-        assertFalse(stats.recordConfirmed("sess-2", targetPackage, "testapp_splash_skip_any", now + 20))
+        assertFalse(stats.recordAcceptedClick("sess-2", targetPackage, "testapp_splash_skip_any", now + 20))
         assertEquals(1, stats.records.first().size)
         assertEquals(1, stats.dailyCounts.first().single().count)
 
@@ -102,7 +102,7 @@ class DataLayerTest {
             settings.setRecordingEnabled(true)
             val stats = StatsRepository(db, db.statsDao(), settings, SystemAppClock(), CoroutineScope(gated))
             val now = System.currentTimeMillis()
-            val old = stats.submitConfirmed("before-clear", targetPackage, "test-rule", now)
+            val old = stats.submitAcceptedClick("before-clear", targetPackage, "test-rule", now)
             val queued = withTimeout(5000) { firstDispatch.await() }
             assertTrue(stats.clearAll())
             Dispatchers.Default.dispatch(EmptyCoroutineContext, queued)
@@ -110,7 +110,7 @@ class DataLayerTest {
             assertTrue(stats.records.first().isEmpty())
             assertTrue(stats.dailyCounts.first().isEmpty())
 
-            val fresh = stats.submitConfirmed("after-clear", targetPackage, "test-rule", now)
+            val fresh = stats.submitAcceptedClick("after-clear", targetPackage, "test-rule", now)
             withTimeout(5000) { fresh.join() }
             assertEquals("after-clear", stats.records.first().single().sessionId)
             assertEquals(1, stats.dailyCounts.first().single().count)

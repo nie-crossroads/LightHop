@@ -115,21 +115,21 @@ fun SettingsRoute(
             SectionHeader(title = "本地数据")
             LhListCard {
                 SettingRow(
-                    title = "记录跳过结果",
-                    subtitle = if (recording) "仅统计已确认的成功跳过" else "已关闭，不记录新结果",
+                    title = "记录跳过按钮点击",
+                    subtitle = if (recording) "统计系统已受理的点击，不代表广告已消失" else "已关闭，不记录新结果",
                     leading = { SettingIcon(Icons.Filled.Timer) },
                     trailing = {
                         LhSwitch(
                             checked = recording,
                             onCheckedChange = { vm.setRecording(it) },
-                            label = "记录跳过结果，${if (recording) "已开启" else "已关闭"}"
+                            label = "记录跳过按钮点击，${if (recording) "已开启" else "已关闭"}"
                         )
                     }
                 )
                 RowDivider()
                 NavRow(
                     icon = Icons.Filled.History,
-                    title = "跳过记录",
+                    title = "点击记录",
                     subtitle = "按天分组查看",
                     onClick = onOpenHistory
                 )
@@ -179,7 +179,7 @@ fun SettingsRoute(
 
     if (showClear) {
         ConfirmDialog(
-            title = "清空所有跳过记录？",
+            title = "清空所有点击记录？",
             body = "首页和统计页的数字也会清零。应用设置将保留。",
             confirmText = "确认清空",
             danger = true,

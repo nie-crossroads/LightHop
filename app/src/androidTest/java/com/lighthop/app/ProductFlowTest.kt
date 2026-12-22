@@ -140,7 +140,6 @@ class ProductFlowTest {
                 val info = graph.runtime().snapshot.value.apps[targetPackage]
                 info?.selected == true && info.covered
             })
-            waitForText("内置优先", substring = true)
             waitForDescription("受控测试应用，已开启")
 
             // 3. Back home, turn the master switch on: running with 1 covered app.
@@ -156,13 +155,13 @@ class ProductFlowTest {
 
             // 4. Turn recording on from settings (UI switch).
             composeRule.onNodeWithContentDescription("设置").performClick()
-            waitForText("记录跳过结果")
-            waitForDescription("记录跳过结果，已关闭")
-            composeRule.onNodeWithContentDescription("记录跳过结果，已关闭").performScrollTo().performClick()
+            waitForText("记录跳过按钮点击")
+            waitForDescription("记录跳过按钮点击，已关闭")
+            composeRule.onNodeWithContentDescription("记录跳过按钮点击，已关闭").performScrollTo().performClick()
             assertTrue("recording not enabled", DeviceTestSupport.waitUntil(6000) {
                 runBlocking { graph.settings().snapshot().recordingEnabled }
             })
-            waitForDescription("记录跳过结果，已开启")
+            waitForDescription("记录跳过按钮点击，已开启")
             composeRule.onNodeWithContentDescription("返回").performClick()
             waitForText("自动跳过")
 
@@ -175,7 +174,7 @@ class ProductFlowTest {
             scenario.moveToState(Lifecycle.State.RESUMED)
             waitForText("自动跳过", 10_000)
             waitForText("受控测试应用")
-            waitForText("今日跳过")
+            waitForText("今日已点击")
 
             // 6. Pause from the home hero.
             waitForDescription("自动跳过，已开启")
@@ -217,18 +216,18 @@ class ProductFlowTest {
 
             // 8. Stats + history show the record; clearing asks for confirmation and empties both.
             composeRule.onNodeWithText("统计").performClick()
-            waitForText("跳过统计")
-            waitForText("跳过次数")
+            waitForText("点击统计")
+            waitForText("点击次数")
             waitForText("应用排行")
             waitForText("受控测试应用")
             composeRule.onNodeWithContentDescription("全部记录").performClick()
-            waitForText("跳过记录")
+            waitForText("点击记录")
             waitForText("今天")
             waitForText("受控测试应用")
             composeRule.onNodeWithContentDescription("清空记录").performClick()
-            waitForText("清空所有跳过记录？")
+            waitForText("清空所有点击记录？")
             composeRule.onNodeWithText("确认清空").performClick()
-            waitForText("暂无跳过记录", 10_000)
+            waitForText("暂无点击记录", 10_000)
             assertTrue("records not cleared", DeviceTestSupport.waitUntil(5000) { recordCount() == 0 })
             val afterClear = graph.runtime().snapshot.value.apps[targetPackage]
             assertTrue("clearing must keep app selection", afterClear?.selected == true)
@@ -236,7 +235,7 @@ class ProductFlowTest {
 
             // 9. Revoke the service: home returns to un-authorized and the switch is off.
             composeRule.onNodeWithContentDescription("返回").performClick()
-            waitForText("跳过统计")
+            waitForText("点击统计")
             composeRule.onNodeWithText("首页").performClick()
             waitForText("自动跳过")
             DeviceTestSupport.disableAccessibilityService()

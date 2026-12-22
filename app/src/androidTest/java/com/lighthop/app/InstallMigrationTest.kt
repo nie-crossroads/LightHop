@@ -76,7 +76,7 @@ class InstallMigrationTest {
         settings.setRecordingEnabled(true)
         settings.markGuideSeen()
         config.setAppEnabled(targetPackage, true)
-        assertTrue(stats.recordConfirmed("mig-session", targetPackage, "testapp_splash_skip_any", System.currentTimeMillis()))
+        assertTrue(stats.recordAcceptedClick("mig-session", targetPackage, "testapp_splash_skip_any", System.currentTimeMillis()))
         assertTrue(stats.records.first().isNotEmpty())
         val builtinCount = config.getStoredRules().size
 
@@ -124,7 +124,7 @@ class InstallMigrationTest {
         settings.setMasterEnabled(true)
         settings.setRecordingEnabled(true)
         config.setAppEnabled(targetPackage, true)
-        assertTrue(stats.recordConfirmed("db-only-session", targetPackage, "testapp_splash_skip_any", System.currentTimeMillis()))
+        assertTrue(stats.recordAcceptedClick("db-only-session", targetPackage, "testapp_splash_skip_any", System.currentTimeMillis()))
         val currentMarker = checkNotNull(settings.snapshot().installGeneration)
         // Simulate only the database being restored from an older install while preferences and
         // the no-backup marker still belong to this one.
@@ -150,7 +150,7 @@ class InstallMigrationTest {
         settings.setRecordingEnabled(true)
         config.setAppEnabled(targetPackage, true)
         assertTrue(config.addManualApp("com.example.p5fixture", "P5 虚构应用") is com.lighthop.app.data.repository.AddTargetResult.Added)
-        assertTrue(stats.recordConfirmed("both-missing", targetPackage, "testapp_splash_skip_any", System.currentTimeMillis()))
+        assertTrue(stats.recordAcceptedClick("both-missing", targetPackage, "testapp_splash_skip_any", System.currentTimeMillis()))
 
         // Simulate the state left by a partial restore that brings the database but neither
         // preferences nor the no-backup marker: the old guard treated this as a fresh install.

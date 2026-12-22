@@ -108,13 +108,13 @@ class HomeScreenTest {
             waitForText("已开启", substring = true)
 
             composeRule.onNodeWithText("统计").performClick()
-            waitForText("跳过统计")
-            waitForText("跳过次数")
+            waitForText("点击统计")
+            waitForText("点击次数")
             composeRule.onNodeWithText("应用排行").assertIsDisplayed()
 
             composeRule.onNodeWithText("首页").performClick()
             waitForText("自动跳过")
-            waitForText("最近跳过")
+            waitForText("最近已点击")
 
             // The service explanation opens from the hero health row; refusal returns home.
             composeRule.onNodeWithText("开启服务").performClick()
@@ -136,8 +136,8 @@ class HomeScreenTest {
             composeRule.onNodeWithContentDescription("设置").performClick()
             waitForText("设置")
             composeRule.onNodeWithText("无障碍服务").assertIsDisplayed()
-            composeRule.onNodeWithText("记录跳过结果").assertIsDisplayed()
-            waitForDescription("记录跳过结果，已关闭")
+            composeRule.onNodeWithText("记录跳过按钮点击").assertIsDisplayed()
+            waitForDescription("记录跳过按钮点击，已关闭")
 
             composeRule.onNodeWithText("隐私说明").performScrollTo().performClick()
             waitForText("只处理开屏跳过")
@@ -159,7 +159,7 @@ class HomeScreenTest {
             composeRule.onNodeWithText("关于轻跃").performScrollTo().performClick()
             waitForText("轻跃 · LightHop")
             composeRule.onNodeWithText("知道了").performClick()
-            waitForText("记录跳过结果")
+            waitForText("记录跳过按钮点击")
 
             composeRule.onNodeWithContentDescription("返回").performClick()
             waitForText("自动跳过")
@@ -179,14 +179,14 @@ class HomeScreenTest {
             waitForText("不记录也能自动跳过", substring = true)
 
             composeRule.onNodeWithText("统计").performClick()
-            waitForText("跳过统计")
-            waitForText("开启记录后，这里会显示跳过趋势和排行。")
+            waitForText("点击统计")
+            waitForText("开启记录后，这里会显示点击趋势和排行。")
 
             composeRule.onNodeWithText("首页").performClick()
             waitForText("自动跳过")
             composeRule.onNodeWithText("全部记录").performClick()
-            waitForText("跳过记录")
-            waitForText("暂无跳过记录")
+            waitForText("点击记录")
+            waitForText("暂无点击记录")
         }
     }
 }

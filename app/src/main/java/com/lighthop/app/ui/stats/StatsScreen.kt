@@ -84,7 +84,7 @@ fun StatsRoute(
             .statusBarsPadding()
     ) {
         LhTopBar(
-            title = "跳过统计",
+            title = "点击统计",
             actions = {
                 IconButton(onClick = onOpenHistory) {
                     Icon(Icons.Filled.History, contentDescription = "全部记录", tint = LightHopPalette.Text)
@@ -105,7 +105,7 @@ fun StatsRoute(
             }
 
             if (!recording && !hasAnyRecord) {
-                EmptyState(text = "开启记录后，这里会显示跳过趋势和排行。")
+                EmptyState(text = "开启记录后，这里会显示点击趋势和排行。")
             } else {
                 StatsContent(
                     snapshot = snapshot,
@@ -142,8 +142,8 @@ fun StatsRoute(
     if (showEstimate) {
         LhDialog(onDismiss = { showEstimate = false }) {
             DialogTitle("节省时间怎么算？")
-            DialogBody("按每次成功跳过约节省 4 秒估算，实际节省取决于广告长度。没有跳过记录时不显示节省时间。")
-            DialogBody("跳过明细与每日汇总保留 30 天；更早的数据只保留累计总数，不再包含应用信息。")
+            DialogBody("按每次点击约 4 秒估算。已点击不代表广告已消失，实际节省时间可能为零。")
+            DialogBody("点击明细与每日汇总保留 30 天；更早的数据只保留累计总数，不再包含应用信息。")
             SecondaryButton(text = "知道了", onClick = { showEstimate = false })
         }
     }
@@ -185,7 +185,7 @@ private fun StatsContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(text = "跳过次数", color = LightHopPalette.Muted, fontSize = 12.5.sp)
+                Text(text = "点击次数", color = LightHopPalette.Muted, fontSize = 12.5.sp)
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
@@ -266,7 +266,7 @@ private fun StatsContent(
     Spacer(Modifier.height(16.dp))
     SectionHeader(
         title = "应用排行",
-        trailing = { Text(text = "按跳过次数", color = LightHopPalette.Muted, fontSize = 12.sp) }
+        trailing = { Text(text = "按点击次数", color = LightHopPalette.Muted, fontSize = 12.sp) }
     )
     if (ranks.isEmpty()) {
         EmptyState(text = "暂无统计数据")

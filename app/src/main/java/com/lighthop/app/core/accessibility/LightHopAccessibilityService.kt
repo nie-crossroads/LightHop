@@ -106,19 +106,18 @@ class LightHopAccessibilityService : AccessibilityService() {
         RecognitionProbe.onOutcome(outcome)
         val recording = runtime.snapshot.value.recordingEnabled
         when (outcome) {
-            is SessionOutcome.Confirmed -> {
-                if (recording) stats.submitConfirmed(
+            is SessionOutcome.ActionSubmitted -> {
+                if (recording) stats.submitAcceptedClick(
                     sessionId = UUID.randomUUID().toString(),
                     packageName = outcome.packageName,
                     ruleId = outcome.ruleId,
                     occurredAtMs = System.currentTimeMillis()
                 )
-                diagnostics.onConfirmed(outcome.packageName, recording)
             }
             is SessionOutcome.Rejected -> diagnostics.record(outcome.packageName, outcome.reason, recording)
             is SessionOutcome.Cancelled -> diagnostics.record(outcome.packageName, outcome.reason, recording)
             is SessionOutcome.Unconfirmed -> diagnostics.record(outcome.packageName, outcome.reason, recording)
-            is SessionOutcome.ActionSubmitted -> Unit
+            is SessionOutcome.Confirmed -> diagnostics.onConfirmed(outcome.packageName, recording)
         }
     }
 

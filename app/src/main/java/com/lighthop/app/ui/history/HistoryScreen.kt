@@ -77,7 +77,7 @@ fun HistoryRoute(
             .navigationBarsPadding()
     ) {
         LhTopBar(
-            title = "跳过记录",
+            title = "点击记录",
             onBack = onBack,
             actions = {
                 if (stats.records.isNotEmpty()) {
@@ -101,7 +101,7 @@ fun HistoryRoute(
             }
 
             if (groups.isEmpty()) {
-                EmptyState(text = "暂无跳过记录")
+                EmptyState(text = "暂无点击记录")
             } else {
                 shownGroups.forEach { group ->
                     Row(
@@ -170,7 +170,7 @@ fun HistoryRoute(
 
     if (showClear) {
         ConfirmDialog(
-            title = "清空所有跳过记录？",
+            title = "清空所有点击记录？",
             body = "首页和统计页的数字也会清零。应用和规则设置将保留。",
             confirmText = "确认清空",
             danger = true,

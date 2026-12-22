@@ -24,7 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Confirmed-skip statistics store. Only confirmed results are ever written, only while the user
+ * Click statistics store. Only system-accepted clicks are written, only while the user
  * keeps recording on. Clearing increments a generation token so an in-flight write from before
  * the clear is rejected. Detailed records and daily counts keep 30 days; older days are folded
  * into a package-less total.
@@ -48,22 +48,22 @@ class StatsRepository @Inject constructor(
     val olderTotal: Flow<OlderTotalEntity?> = dao.observeOlder()
 
     /** Fire-and-forget persistence used by the service; failure never triggers another click. */
-    fun submitConfirmed(sessionId: String, packageName: String, ruleId: String, occurredAtMs: Long): Job {
+    fun submitAcceptedClick(sessionId: String, packageName: String, ruleId: String, occurredAtMs: Long): Job {
         val submittedGeneration = generation.get()
         return scope.launch {
-            recordConfirmed(sessionId, packageName, ruleId, occurredAtMs, ZoneId.systemDefault(), submittedGeneration)
+            recordAcceptedClick(sessionId, packageName, ruleId, occurredAtMs, ZoneId.systemDefault(), submittedGeneration)
         }
     }
 
-    suspend fun recordConfirmed(
+    suspend fun recordAcceptedClick(
         sessionId: String,
         packageName: String,
         ruleId: String,
         occurredAtMs: Long,
         zone: ZoneId = ZoneId.systemDefault()
-    ): Boolean = recordConfirmed(sessionId, packageName, ruleId, occurredAtMs, zone, generation.get())
+    ): Boolean = recordAcceptedClick(sessionId, packageName, ruleId, occurredAtMs, zone, generation.get())
 
-    private suspend fun recordConfirmed(
+    private suspend fun recordAcceptedClick(
         sessionId: String,
         packageName: String,
         ruleId: String,

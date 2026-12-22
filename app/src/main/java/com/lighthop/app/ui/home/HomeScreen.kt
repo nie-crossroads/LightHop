@@ -192,7 +192,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(12.dp))
                 if (!recording && !hasAnyRecord) {
                     Text(
-                        text = "不记录也能自动跳过。开启记录后，只统计之后确认成功的跳过。",
+                        text = "不记录也能自动跳过。开启记录后，只统计之后系统受理的跳过按钮点击。",
                         color = LightHopPalette.Muted,
                         fontSize = 12.5.sp,
                         lineHeight = 19.sp
@@ -208,11 +208,11 @@ fun HomeScreen(
 
             Spacer(Modifier.height(8.dp))
             SectionHeader(
-                title = "最近跳过",
+                title = "最近已点击",
                 trailing = { TextAction(text = "全部记录", onClick = onOpenHistory) }
             )
             if (recent.isEmpty()) {
-                EmptyState(text = "暂无跳过记录")
+                EmptyState(text = "暂无点击记录")
             } else {
                 LhListCard {
                     recent.forEachIndexed { index, record ->
@@ -383,7 +383,7 @@ private fun MetricsCard(todayCount: Int, totalCount: Long, onClick: () -> Unit) 
         ) {
             MetricCell(
                 value = todayCount.toString(),
-                label = "今日跳过",
+                label = "今日已点击",
                 modifier = Modifier.weight(1f)
             )
             if (todayCount > 0) {
@@ -396,7 +396,7 @@ private fun MetricsCard(todayCount: Int, totalCount: Long, onClick: () -> Unit) 
             }
             MetricCell(
                 value = totalCount.toString(),
-                label = "累计跳过",
+                label = "累计已点击",
                 modifier = Modifier.weight(1f)
             )
         }

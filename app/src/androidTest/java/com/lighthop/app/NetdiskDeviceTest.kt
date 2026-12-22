@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
@@ -13,6 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.lighthop.app.core.diagnostics.RecognitionProbe
 import com.lighthop.app.debug.TestGraph
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -55,6 +57,43 @@ class NetdiskDeviceTest {
                 putString("netdisk", "initialMaster=" + initial.masterEnabled +
                     " selected=" + app.selected + " covered=" + app.covered)
             })
+            if (args.getString("verifyStats") == "true") {
+                check(initial.masterEnabled && initial.recordingEnabled && app.covered)
+                check(pkg == "com.baidu.netdisk")
+                check(device.waitUntil(5000) { state.value.policy.version == TestGraph.enginePolicyVersion() })
+                fun totals() = runBlocking {
+                    graph.stats().records.first().count { it.packageName == pkg } to
+                        graph.stats().dailyCounts.first().filter { it.packageName == pkg }.sumOf { it.count }
+                }
+                repeat(rounds) {
+                    check(!context.getSystemService(KeyguardManager::class.java).isDeviceLocked)
+                    val before = totals()
+                    device.shell("am force-stop $pkg")
+                    SystemClock.sleep(500)
+                    i.runOnMainSync { RecognitionProbe.startForTests() }
+                    check("Status: ok" in device.shell("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $launcher"))
+                    SystemClock.sleep(8200)
+                    val p = RecognitionProbe.state.value
+                    val after = totals()
+                    i.sendStatus(0, Bundle().apply {
+                        putString("netdisk", "submitted=${p.actionsSubmitted} confirmed=${p.actionsConfirmed} end=${p.lastOutcomeReason} records=${after.first - before.first} daily=${after.second - before.second}")
+                    })
+                    check(p.actionsSubmitted in 0..1 && p.actionsConfirmed in 0..p.actionsSubmitted)
+                    check(after.first - before.first == p.actionsSubmitted && after.second - before.second == p.actionsSubmitted)
+                    if (p.actionsSubmitted == 1) {
+                        val today = com.lighthop.app.core.stats.StatsMath.today(nowMs = System.currentTimeMillis())
+                        val count = runBlocking { graph.stats().dailyCounts.first() }
+                            .filter { it.localDay == today }.sumOf { it.count }
+                        device.shell("am start -W -f 0x10020000 -n ${context.packageName}/${MainActivity::class.java.name}")
+                        compose.waitUntil(8000) {
+                            listOf("今日已点击", count.toString(), app.preset.name).all {
+                                compose.onAllNodesWithText(it, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                            }
+                        }
+                    }
+                }
+                return
+            }
             try {
                 runBlocking {
                     graph.settings().setRecordingEnabled(false)
@@ -87,7 +126,7 @@ class NetdiskDeviceTest {
                         putString("netdisk", "windows=${p.windowStateEvents} sessions=${p.sessionsStarted} scans=${p.scans} verificationMs=${p.lastVerificationElapsedMs} end=${p.lastOutcomeReason} nodes=${p.lastNodeCount} complete=${p.lastScanComplete} reason=${p.lastScanReason} submitted=${p.actionsSubmitted} confirmed=${p.actionsConfirmed}")
                     })
                     check(device.isConnected() && p.windowStateEvents > 0)
-                    check(p.sessionsStarted in 0..1 && p.actionsSubmitted in 0..1 && p.actionsConfirmed == 0)
+                    check(p.sessionsStarted in 0..1 && p.actionsSubmitted in 0..1 && p.actionsConfirmed in 0..p.actionsSubmitted)
                     check(p.sessionsStarted == 1 && p.scans > 0)
                     if (p.lastScanComplete == true) completed++
                 }

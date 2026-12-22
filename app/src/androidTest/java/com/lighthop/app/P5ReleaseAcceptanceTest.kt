@@ -49,7 +49,7 @@ class P5ReleaseAcceptanceTest {
                 graph.config().addManualApp("com.example.p5fixture", "P5 虚构应用")
             )
             assertTrue(
-                graph.stats().recordConfirmed(
+                graph.stats().recordAcceptedClick(
                     "p5-uninstall-session", targetPackage, "testapp_splash_skip_any", System.currentTimeMillis()
                 )
             )

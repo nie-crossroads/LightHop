@@ -24,8 +24,8 @@ fun RejectReason.label(): String = when (this) {
     RejectReason.SERVICE_DISCONNECTED -> "无障碍服务已断开"
     RejectReason.CLICK_REFUSED -> "系统拒绝点击请求"
     RejectReason.CLICK_FAILED -> "点击未能完成"
-    RejectReason.CONFIRMATION_TIMEOUT -> "已尝试点击，但未观察到内容页"
-    RejectReason.NO_POST_CONDITION -> "缺少成功确认条件，未计成功"
+    RejectReason.CONFIRMATION_TIMEOUT -> "已点击，未观察到新的内容页"
+    RejectReason.NO_POST_CONDITION -> "已点击，无法确认广告是否消失"
     RejectReason.ACTION_UNAVAILABLE -> "当前构建不提供点击"
 }
 

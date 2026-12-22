@@ -178,7 +178,7 @@ fun AppDetailRoute(
                     .filter { it.packageName == packageName && it.localDay in weekRange }
                     .sumOf { it.count }
                 Text(
-                    text = "该应用近 7 天共跳过 $weekCount 次。",
+                    text = "该应用近 7 天已点击跳过按钮 $weekCount 次。",
                     color = LightHopPalette.Muted,
                     fontSize = 12.5.sp,
                     modifier = Modifier.padding(top = 8.dp)
