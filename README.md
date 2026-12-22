@@ -2,11 +2,21 @@
 
 **Android 专用 · 完全离线 · 仅跳过开屏广告 · 固定深色**
 
-**Android 体验版**
+**Android 体验版 · 公开发行准备**
 
-0.2.0-rc7 在通用检测中加入组合按钮识别，支持按钮和倒计时分开显示。仅检查小型可点击容器内的 1–2 个直接文字子控件，拒绝不相关文字、可独立点击的子控件及多目标。扫描不完整就丢弃该轮，最多 5 秒，不跨启动重试点击。体验包为 `dist/light-hop-0.2.0-rc7-debug.apk`。
+当前统计口径为「已点击」。开启记录后，系统受理跳过按钮的点击时计一次，后续确认不再计数。已点击不保证广告消失。旧版仅记录已确认结果，升级保留原数据，不补记。
 
-上一版 0.2.0-rc6 已移除规则管理、编辑、导入、模拟和通用预览代码。安装包为 `dist/light-hop-0.2.0-rc6-debug.apk`。仅保留已验证的内置适配及用户主动开启的通用检测。旧版数据库结构保留以便原地升级，历史自定义规则不参与识别。
+最新受控回归（2026-12-22）在一加 Ace 5 上执行，套件 40 项通过、0 失败、5 项需单独参数。其中 2 项卸载重装用例单独通过，3 项真实应用专项未重跑。Debug 和 Release 本地单测各 147 项通过。详见 [回归记录](docs/09-p5.md)。
+
+P5 修订复验已修复数据库缺行、重复认领旧库和偏好损坏后缓存残留。底栏保留选中色，去掉椭圆背景。一加 Ace 5 隔离包通过受控点击、支持页面、卸载重装和本机异常恢复测试。不提供系统备份恢复或跨设备数据迁移，两项均已移出验收范围。继续禁用备份与迁移，并校验本机安装标记、数据库升级和异常残留清理。详见 [复验记录](docs/09-p5.md)。
+
+0.2.0-rc8 初验记录（修订前）：新增「支持范围与回退」离线页面；安装代际改为 no_backup 标记、DataStore 与 Room `install_state` 三方互证，旧库正常升级可认领一次；偏好损坏时重置并清空残留；新增字段边界、UID 零流量、完整卸载重装与恢复残留用例。本地单测 147/147，在线插桩 44/44，飞行模式 4/4 通过；T37–T39 通过，T40 本机恢复残留通过但真实第二设备迁移未验证。发行主体、渠道、长期包名与正式签名保管仍待确认，未获发布授权、未上传。详见 [P5 验收记录](docs/09-p5.md)。
+
+修订前的 rc8 调试包为 `dist/light-hop-0.2.0-rc8-debug.apk`；未签名 Release 候选为 `dist/light-hop-0.2.0-rc8-unsigned.apk`。`dist/light-hop-0.2.0-rc8-release-acceptance-testkey.apk` 是使用本机 Android Debug 测试密钥签名的 Release 代码包，仅用于验收安装与启动，**不是正式发行包，不得对外分发**。正式签名密钥未生成、未保存。
+
+上一版 0.2.0-rc7 在通用检测中加入组合按钮识别，支持按钮和倒计时分开显示。仅检查小型可点击容器内的 1–2 个直接文字子控件，拒绝不相关文字、可独立点击的子控件及多目标。扫描不完整就丢弃该轮，最多 5 秒，不跨启动重试点击。体验包为 `dist/light-hop-0.2.0-rc7-debug.apk`。
+
+再上一版 0.2.0-rc6 已移除规则管理、编辑、导入、模拟和通用预览代码。安装包为 `dist/light-hop-0.2.0-rc6-debug.apk`。仅保留已验证的内置适配及用户主动开启的通用检测。旧版数据库结构保留以便原地升级，历史自定义规则不参与识别。
 
 当前版本的导航只保留首页、应用和统计。点击应用页右上角加号，按名称或包名搜索，多选后点击「添加并开启」。列表仅在选择页查询可从桌面启动的应用，未确认的选择不写入数据库。通用匹配不限位置，仍要求按钮小型、可点击且目标唯一。系统无障碍权限和总开关由用户手动开启。
 
@@ -24,26 +34,28 @@ rc2 的单测为 157/157 通过。
 
 ### 旧版验证记录
 
-[GitHub 仓库](https://github.com/nie-crossroads/LightHop) · 本项目计划公开发行，当前处于 **P0–P4** 阶段：已完成离线可用的 V1 候选（四个主页面、应用与规则管理、自定义规则与离线导入、本地统计与记录、安装代际数据清理）与首轮实机适配。P4 在一加 Ace 5 上实测知乎 11.2.0（versionCode 40210），内置规则 `zhihu_launcher_skip` 在 30 次有广告冷启动中 30 次只点击一次并确认；无广告启动、热启动、深链、暂停与停用均零点击。百度 App 15.78.0.10 的开屏节点无稳定资源 ID，安居客 17.42.0 首轮采样未见开屏广告，两者均未配置规则、不声明可用。修订前的提交套件在一加 Ace 5 上 40/40 项真机插桩测试通过，本地单测 150/150 通过。修订前的离线包 `dist/light-hop-0.2.0-rc1-unsigned.apk` 为未签名构建，正式发行签名与渠道尚未确定（属 P5）。贡献或使用代码助手前请先阅读 [AGENTS.md](AGENTS.md)。
+[GitHub 仓库](https://github.com/nie-crossroads/LightHop) · 以下为 rc1–rc3 时期的历史记录，当时处于 **P0–P4** 阶段：已完成离线可用的 V1 候选（四个主页面、应用与规则管理、自定义规则与离线导入、本地统计与记录、安装代际数据清理）与首轮实机适配。P4 在一加 Ace 5 上实测知乎 11.2.0（versionCode 40210），内置规则 `zhihu_launcher_skip` 在 30 次有广告冷启动中 30 次只点击一次并确认；无广告启动、热启动、深链、暂停与停用均零点击。百度 App 15.78.0.10 的开屏节点无稳定资源 ID，安居客 17.42.0 首轮采样未见开屏广告，两者均未配置规则、不声明可用。修订前的提交套件在一加 Ace 5 上 40/40 项真机插桩测试通过，本地单测 150/150 通过。修订前的离线包 `dist/light-hop-0.2.0-rc1-unsigned.apk` 为未签名构建，正式发行签名与渠道尚未确定（属 P5）。贡献或使用代码助手前请先阅读 [AGENTS.md](AGENTS.md)。
 
 0.2.0-rc1 的 P4 复验仅覆盖一加 Ace 5（Android 16）。知乎 11.2.0 的内置规则限定版本 40210 和实测签名。两轮各 10 次强停后冷启动，分别确认 8 次、4 次，每次仅提交一次，余下 8 次未匹配且未点击。百度与安居客分别 6 次未选择冷启动零点击，另各 3 次只读预览未确认目标，仍不支持自动跳过。未匹配不等于没有广告。单测 153/153。修订后的未签名包为 `dist/light-hop-0.2.0-rc1-p4-review-unsigned.apk`，详情见 `docs/08-p4.md`。
 
-## Android 工程（P0–P4）
+## Android 工程（P0–P5）
 
-- 技术栈：Kotlin 2.0.20、AGP 8.5.2、Gradle Wrapper 8.7、minSdk 26 / target 34、Compose BOM 2024.09.02、Material 3、Navigation Compose、Hilt、Room、DataStore、kotlinx.serialization。首测设备为一加 Ace 5（PKR110，Android 16）。当前版本 `0.2.0-rc3`（versionCode 4）。
-- 固定深色 `#101116`，不提供浅色或主题开关。三个主页面为首页、应用、统计，另有设置、隐私说明、无障碍服务说明、应用详情、跳过记录；仅调试插桩启动探针后显示观测面板，普通运行不累计探针计数。
+- 技术栈：Kotlin 2.0.20、AGP 8.5.2、Gradle Wrapper 8.7、minSdk 26 / target 34、Compose BOM 2024.09.02、Material 3、Navigation Compose、Hilt、Room、DataStore、kotlinx.serialization。首测设备为一加 Ace 5（PKR110，Android 16）。当前版本 `0.2.0-rc8`（versionCode 9）。
+- 固定深色 `#101116`，不提供浅色或主题开关。三个主页面为首页、应用、统计，另有设置、隐私说明、支持范围与回退、无障碍服务说明、应用详情、跳过记录；仅调试插桩启动探针后显示观测面板，普通运行不累计探针计数。
 - 主清单注册无障碍服务，Debug 与 Release 使用同一套本地策略引擎。Debug 通过 `BuildExtraCatalog` 合并 `builtin_rules_debug.json`，加入同签名的受控测试应用（versionCode 1）与两条夹具规则用于真机回归；Release 不含受控包名、调试入口、测试开关或调试规则资产。`builtin_rules.json` 列出百度、知乎、安居客三款预设应用，其中仅为知乎 11.2.0（versionCode 40210）配置了已实测规则；百度与安居客只作为预设列表出现，没有规则。
 - 内置规则只读取控件 ID、位置、类型与可点击状态四项。通用检测在已选应用启动后的前 5 秒内，仅对任意位置的小型可点击按钮及其直接文字子控件整串匹配“跳过”“跳过广告”及倒计时。唯一匹配时可无 ID 点击一次。文字不保存、不输出，不读正文、描述或输入值。复核包名、窗口、锁屏状态、边界、策略版本与规则期限后才可能执行；每次启动最多调用一次 `ACTION_CLICK`。仅对用户开启且通过安装身份与入口校验的应用执行。新装时总开关、应用开关与记录均关闭。内置规则预选，须用户启用应用和总开关才可能执行。
-- 数据：DataStore 保存总开关、记录开关与引导状态；Room 保存应用选择、规则、跳过记录与按日统计；`InstallGuard` 通过不参与备份的安装代际标记，在备份恢复或旧数据残留时清空配置并重新播种内置规则。`allowBackup=false`，无网络权限与网络依赖。
+- 数据：DataStore 保存总开关、记录开关与引导状态；Room 保存应用选择、规则、跳过记录、按日统计与安装代际表 `install_state`；`InstallGuard` 比对 no_backup 标记、DataStore 与数据库三处代际，仅允许 2→3 迁移且首次绑定时认领旧库。缺行或冲突时轮换代际并清空私有缓存文件、数据库与偏好，再重新播种内置规则。DataStore 损坏由 `ReplaceFileCorruptionHandler` 重置后走同一清理。`allowBackup=false`，无网络权限与网络依赖。
 
 常用命令（Windows，已配置 JDK 17+ 与 Android SDK）：
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :testapp:lintDebug :testapp:assembleDebug
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease :testapp:lintDebug :testapp:assembleDebug
 # 下列命令仅用于已授权的专用测试设备，插桩会切换轻跃的无障碍服务
 .\gradlew.bat :app:installDebug :testapp:installDebug
 .\gradlew.bat :app:connectedDebugAndroidTest   # 需要已连接并授权的真机
 ```
+
+P5 验收（2026-12-22，`0.2.0-rc8`）：本地单测 147/147；一加 Ace 5 在线整套插桩 44/44，耗时 328.575 秒；飞行模式 `HomeScreenTest` + `ProductFlowTest` 4/4；主应用 Lint 0 错误/22 警告，受控应用 0 错误/23 警告。Debug、未签名 Release、验收签名 Release 均只声明 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`，无 `INTERNET`/`ACCESS_NETWORK_STATE`；Release DEX 无受控包名、调试入口或调试规则。在线整套测试前后、飞行模式测试前后及重装后 Release 启动时的 LightHop UID 均无网络计数。T37–T39 通过，T40 本机恢复残留与损坏恢复通过，真实第二设备迁移未验证；发行主体、渠道、长期包名、正式签名保管与发布授权待确认。详见 [P5 验收记录](docs/09-p5.md)。
 
 P3 修订版曾在一加 Ace 5（Android 16）上通过 38/38 项真机插桩测试。P4 首轮提交套件为 40/40 通过，耗时 333 秒（含受控应用连续 30 次冷启动仅点击一次并确认）；本地单测 150/150 通过；主应用与受控应用的 Debug Lint 均为零错误（分别为 15 / 21 条警告）；未签名 Release 无网络权限、无测试包名、调试入口或调试规则资产。详见本地验收记录（`docs/05-roadmap.md`）。
 
@@ -87,3 +99,4 @@ P4 首轮实机适配在一加 Ace 5（Android 16 / API 36，ColorOS V16.1.0，�
 | 06 产品决策与实机验证（`docs/06-review.md`） | 已确定的需求、首批设备和目标应用 |
 | 07 隐私与公开发行验收（`docs/07-privacy-release.md`） | 无障碍访问范围、零联网、私有存储、卸载与迁移 |
 | 08 P4 实机适配与离线包（`docs/08-p4.md`） | 知乎 11.2.0 适配结论、延迟统计、版本兼容表、已知限制、回滚步骤与发布包校验值 |
+| 09 P5 公开发行准备与验收（`docs/09-p5.md`） | T37–T40 证据、安装代际与损坏恢复、验收包校验值、未验证项与待确认发行决策 |
